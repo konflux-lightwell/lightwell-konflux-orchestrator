@@ -118,6 +118,12 @@ class Ecosystem(Protocol):
         ...
 
 
+def skip_release_for_run(ecosystem: Ecosystem, args: argparse.Namespace) -> bool:
+    target = getattr(args, "artifact_type", None) or getattr(args, "target", None)
+    check = getattr(ecosystem, "target_skip_release", None)
+    return bool(target and check and check(target, getattr(args, "release_plan", None)))
+
+
 def resolve_pipelinerun_prefix(ecosystem: Ecosystem, args: argparse.Namespace) -> str:
     """Return the PipelineRun/Release ``generateName`` prefix for this invocation.
 

@@ -145,7 +145,8 @@ class TestMainOrchestrate:
 
     def test_reset_deletes_existing_db(self, monkeypatch, tmp_path: Path):
         db_path = tmp_path / "test.db"
-        db_path.write_text("dummy data")
+        with WorkflowDatabase(db_path):
+            pass
 
         monkeypatch.setattr(
             "sys.argv",
@@ -235,3 +236,69 @@ class TestMainImportFile:
             requests = db.list_requests()
             assert len(requests) == 1
             assert requests[0].artifact == "quay.io/repo:new@sha256:new"
+
+
+@pytest.mark.parametrize(
+    ("cluster", "ecosystem", "target", "application"),
+    [
+        ("kflux-lw-p01", "python", "REMEDIATED", "python-remediated"),
+        ("stone-prod-p01", "python", "REMEDIATED", "remediated-build"),
+        ("kflux-lw-p01", "python-sdist", "MIRROR-STAGE", "python-sdist-mirror"),
+    ],
+)
+def test_cluster_selects_target(monkeypatch, cluster, ecosystem, target, application):
+    def check(args):
+        assert args.cluster == cluster
+        assert args.db == Path(args.ecosystem.default_db_path)
+        assert args.ecosystem.request_identity("demo==1.0", args)["application"] == application
+        return 0
+
+    module = ecosystem.replace("-", "_")
+    monkeypatch.setattr(f"import_orchestrator.ecosystems.{module}.commands.trigger.run", check)
+    argv = ["prog", "--cluster", cluster, ecosystem, "trigger", "demo==1.0", "--target", target]
+    monkeypatch.setattr("sys.argv", argv)
+    assert main() == 0
+
+
+def test_parser_uses_cluster_from_explicit_argv():
+    parser = make_parser()
+    args = parser.parse_args(["--cluster", "kflux-lw-p01", "java", "orchestrate"])
+    assert args.ecosystem.namespace == "lightwell-java-tenant"
+    assert args.artifact_type == "VALIDATED"
+    assert parser.parse_args(["java", "orchestrate"]).ecosystem.namespace == "lightwell-poc-tenant"
+
+
+def test_lw_rejects_javascript_before_dispatch(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["prog", "--cluster", "kflux-lw-p01", "javascript", "orchestrate"])
+    with pytest.raises(SystemExit):
+        main()
+    assert "invalid choice: 'javascript'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("target", "override", "expected"),
+    [
+        ("REMEDIATED-STAGE", [], "python-remediated-to-stage"),
+        ("REMEDIATED", [], None),
+        ("VALIDATED", ["--release-plan", "python-validated-to-stage"], "python-validated-to-stage"),
+        ("VALIDATED-STAGE", ["--release-plan", "custom-plan"], "custom-plan"),
+        ("REMEDIATED", ["--release-plan", "python-remediated"], "python-remediated"),
+    ],
+)
+def test_lw_release_plan(monkeypatch, target, override, expected):
+    def check(args):
+        assert args.release_plan == expected
+        assert args.preserve_snapshot
+        return 0
+
+    monkeypatch.setattr("import_orchestrator.ecosystems.python.commands.run.run", check)
+    argv = ["prog", "--cluster", "kflux-lw-p01", "python", "run", "demo==1.0", "--target", target, *override]
+    monkeypatch.setattr("sys.argv", argv)
+    assert main() == 0
+
+
+def test_lw_preview_fails_before_checkout(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["prog", "--cluster", "kflux-lw-p01", "python", "orchestrate", "--print-resources"])
+    with pytest.raises(SystemExit):
+        main()
+    assert "--print-resources currently supports only stone-prod-p01" in capsys.readouterr().err

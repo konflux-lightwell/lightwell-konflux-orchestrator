@@ -10,11 +10,13 @@ This tool orchestrates the release of Lightwell artifacts through Konflux. Comma
 
 Commands are namespaced by ecosystem: `orchestrator <ecosystem> <command>`.
 
-Two ecosystems are available today. Each uses its own default database (`--db` overrides it):
+Each ecosystem has its own default `stone-prod-p01` database. Use `--db` to supply a path.
 
 | Ecosystem | Default database | Description | Commands |
 |-----------|------------------|-------------|----------|
-| `java` | `./java_import_state.db` | PNC OCI image imports | `import-file`, `import-manifest`, `orchestrate`, `run`, `trigger` |
+| `java` | `./java_import_state.db` | PNC OCI image imports | `import-file`, `import-manifest`, `orchestrate`, `run`, `trigger`, `promote` (`kflux-lw-p01`) |
+| `javascript` | `./javascript_import_state.db` | npm package builds on `stone-prod-p01` | `import-file`, `orchestrate`, `run`, `trigger` |
+| `python-sdist` | `./python_sdist_import_state.db` | Python source distribution imports | `import-file`, `orchestrate`, `run`, `trigger`, `promote` (`kflux-lw-p01`) |
 | `python` | `./python_import_state.db` | CVE-remediated Python wheel builds | `import-file`, `orchestrate`, `promote`, `run`, `trigger` |
 
 The `python` ecosystem identifies each build by a `package==version` reference (e.g. `ntplib==0.4.0`) instead of an OCI image, and runs the `python-remediated-build` pipeline. It has no `import-manifest` command; populate its database with `import-file` (one `package==version` per line).
@@ -48,6 +50,17 @@ pip install -e ".[dev]"
 ```
 
 ## Usage
+
+### Selecting a cluster
+
+Use the global `--cluster` option before the ecosystem name. It defaults to `stone-prod-p01`. On `kflux-lw-p01`, Java runs in `lightwell-java-tenant` and both Python workflows run in `lightwell-python-tenant`. Command help lists the targets available on the selected cluster.
+
+```bash
+orchestrator --cluster kflux-lw-p01 java orchestrate --help
+orchestrator --cluster kflux-lw-p01 python import-file packages.txt
+orchestrator --cluster kflux-lw-p01 python orchestrate --target REMEDIATED-STAGE
+orchestrator --cluster kflux-lw-p01 python-sdist run 'packaging==24.2' --target MIRROR-STAGE
+```
 
 ### Java Ecosystem
 
@@ -147,7 +160,7 @@ Global options are placed before the ecosystem: `orchestrator [--db PATH] [--res
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--db` | per-ecosystem (e.g. `./java_import_state.db`) | SQLite database path |
-| `--reset` | `false` | Reset database (delete existing data before running) |
+| `--reset` | `false` | Clear workflow history for the selected cluster |
 
 #### `import-file` Subcommand
 
@@ -303,18 +316,12 @@ orchestrator java run 'quay.io/light-castle/rebuild-pnc:tag@sha256:abc...'
 orchestrator --db ./one-off.db java run 'quay.io/light-castle/rebuild-pnc:tag@sha256:abc...'
 ```
 
-> **Point `--db` at a fresh or single-purpose database.** `run` seeds your reference into the
-> database and then runs the standard orchestration loop, which picks up **every** pending row it
-> finds — it is not filtered to your reference. If you point `--db` at a shared database that
-> already has pending work (from `import-file`, `import-manifest` or an interrupted `orchestrate`), `run`
-> will work through all of it, one at a time, and won't return until the whole database reaches a
-> terminal state. The result JSON still describes only your reference, but the exit code reflects
-> the database as a whole (see Exit codes below). The default ephemeral database avoids this
-> entirely.
+> With an explicit `--db`, `run` processes every pending request for the selected cluster,
+> including work left by earlier commands. The exit code reflects that cluster’s workflow state.
+> The result JSON describes the reference supplied to `run`.
 
-> **Note:** `--reset` deletes the database it resolves *before* `run` swaps in its ephemeral one.
-> Running `orchestrator --reset java run ...` without an explicit `--db` therefore deletes
-> the shared `java_import_state.db` and then runs against a throwaway database anyway. Don't
+> **Note:** Running `orchestrator --reset java run ...` without an explicit `--db` clears the
+> selected cluster’s history in `java_import_state.db` before starting the throwaway run. Don't
 > combine `--reset` with `run` unless you also pass `--db`.
 
 ##### Result JSON
@@ -524,40 +531,22 @@ without scraping stderr; it is `null` on success.
 
 ### Database Inspection
 
-The SQLite database can be queried directly for monitoring:
+Each row in `requests` records the cluster, target, and artifact. The `attempts` table references
+its parent request through `request_id`, and `attempt_phases` references its attempt through
+`attempt_id`.
 
-```bash
-# View current state summary
-sqlite3 java_import_state.db \
-  "SELECT status, COUNT(*) FROM oci_references GROUP BY status"
+```sql
+-- Count requests per cluster
+SELECT cluster, COUNT(*) FROM requests GROUP BY cluster;
 
-# List all failed imports with errors
-sqlite3 java_import_state.db \
-  "SELECT oci_ref, error_message, retry_count FROM oci_references WHERE status='failed'"
-
-# Show recent activity
-sqlite3 java_import_state.db \
-  "SELECT oci_ref, status, triggered_at, completed_at FROM oci_references ORDER BY id DESC LIMIT 10"
-
-# Reset specific import to retry manually
-sqlite3 java_import_state.db \
-  "UPDATE oci_references SET status='pending', retry_count=0 WHERE oci_ref='quay.io/...'"
+-- Inspect a cluster's recent phase updates
+SELECT r.artifact, a.id AS attempt_id, p.name, p.status, p.error_message
+FROM requests r
+JOIN attempts a ON a.request_id = r.id
+JOIN attempt_phases p ON p.attempt_id = a.id
+WHERE r.cluster = 'kflux-lw-p01'
+ORDER BY p.updated_at DESC LIMIT 10;
 ```
-
-### Database Schema
-
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | INTEGER PRIMARY KEY | Auto-increment ID |
-| `oci_ref` | TEXT UNIQUE | OCI reference (e.g., `quay.io/repo:tag@sha256:...`) |
-| `status` | TEXT | `pending`, `triggered`, `running`, `success`, `failed` |
-| `pipelinerun_name` | TEXT | Name of triggered PipelineRun |
-| `triggered_at` | TIMESTAMP | When import was triggered |
-| `completed_at` | TIMESTAMP | When import finished (success or failure) |
-| `last_checked_at` | TIMESTAMP | Last status check time |
-| `error_message` | TEXT | Error details for failed imports |
-| `retry_count` | INTEGER | Number of retry attempts |
-| `created_at` | TIMESTAMP | When reference was first added |
 
 ### CLI aliases
 
@@ -574,6 +563,7 @@ import-orchestrator/
 │   ├── engine/            # Core ecosystem-neutral logic
 │   ├── database.py        # SQLite state persistence
 │   ├── models.py          # Data models
+│   ├── clusters.py        # Cluster endpoints and credential-based routing
 │   └── constants.py       # Configuration constants
 ├── tekton/                # Tekton Pipeline definitions
 ├── policy/                # Conforma policy definitions

@@ -55,7 +55,7 @@ def run(args: argparse.Namespace) -> int:
 
     refs = parse_manifest(args.file)
     eco = args.ecosystem
-    with WorkflowDatabase(args.db) as db:
+    with WorkflowDatabase(args.db, args.cluster) as db:
         warn_if_legacy_database(db)
         ingest = Ingest(db, build_identity=lambda ref: eco.request_identity(ref, args))
         result = ingest.from_lines(refs)

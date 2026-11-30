@@ -139,6 +139,24 @@ def monitor(db: WorkflowDatabase, mock_kube: MagicMock):
 
 
 class TestPruneCompleted:
+    @pytest.mark.parametrize("destination", ["staging", "production"])
+    def test_shared_snapshot_retains_successful_release_after_retry(self, db, mock_kube, destination):
+        _seed_failed(db, destination)
+        request = _seed_success(db, destination)
+        attempt = db.latest_attempt(request.id)
+        db.upsert_phase(
+            attempt.id,
+            Phase.RELEASE,
+            PhaseStatus.SUCCESS,
+            reference_type=ClusterResource.RELEASE,
+            reference_id=f"rel-{destination}-retry",
+        )
+        view = RequestView(db, skip_release=False, preserve_snapshot=True)
+        monitor = PruneMonitor(view, mock_kube, max_retries=0)
+        assert monitor.prune_completed() == 1
+        mock_kube.delete_request_resources.assert_called_once_with(releases={f"rel-{destination}"}, snapshots=set())
+        assert db.get_request(request.id).pruned_at is not None
+
     def test_prunes_successful_request_by_name(self, monitor, db, mock_kube):
         request = _seed_success(db, "r1")
 

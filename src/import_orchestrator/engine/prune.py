@@ -20,14 +20,14 @@ import sys
 
 from import_orchestrator.clients import KubeClient
 from import_orchestrator.engine.request_view import RequestView
-from import_orchestrator.models import ClusterResource, PruneOutcome, Request, RequestState
+from import_orchestrator.models import ClusterResource, PhaseStatus, PruneOutcome, Request, RequestState
 from import_orchestrator.utils import extract_tag
 
 
 class PruneMonitor:
     """Deletes the cluster objects of terminal Requests to reclaim namespace quota.
 
-    Deletes each Request's Release and Snapshot by name across all attempts. Completed
+    Deletes eligible Releases and Snapshots by name across all attempts. Completed
     PipelineRuns are left to the platform's Tekton pruner. Prunes a Request once it is
     terminal -- SUCCESS, or FAILED with its retries exhausted (never a still-retriable
     failure). Once pruned, ``pruned_at`` blocks a later retry, including one opened by a
@@ -80,10 +80,8 @@ class PruneMonitor:
     def _is_prunable(self, request: Request) -> bool:
         """Whether a Request's cluster resources may be pruned now.
 
-        A terminal Request's objects are dead weight (KubeArchive retains them): SUCCESS
-        always, and FAILED only once retries are exhausted -- a still-retriable failure
-        starts a fresh Attempt, so pruning now would stamp pruned_at and suppress pruning
-        that Attempt's objects.
+        Prune successful Requests and failed Requests that have exhausted their
+        retries. A retriable failure still needs its resources for the next attempt.
         """
         state = self.view.state(request)
         if state is RequestState.SUCCESS:
@@ -95,18 +93,22 @@ class PruneMonitor:
     def _resources(self, request_id: int) -> tuple[set[str], set[str]]:
         """Collect Release and Snapshot names across all attempts.
 
-        A retry creates fresh objects, so every attempt's resources are pruned, not just
-        the latest's. PipelineRuns are left to the platform's Tekton pruner.
+        Shared Snapshots and their successful Releases must survive so a later
+        promotion can discover that the same plan already published the Snapshot.
         """
         releases: set[str] = set()
         snapshots: set[str] = set()
+        retained_releases: set[str] = set()
         for attempt in self.db.list_attempts(request_id):
             assert attempt.id is not None
             for phase in self.db.list_phases(attempt.id):
                 if phase.reference_id is None:
                     continue
                 if phase.reference_type is ClusterResource.RELEASE:
-                    releases.add(phase.reference_id)
-                elif phase.reference_type is ClusterResource.SNAPSHOT:
+                    if self.view.preserve_snapshot and phase.status is PhaseStatus.SUCCESS:
+                        retained_releases.add(phase.reference_id)
+                    else:
+                        releases.add(phase.reference_id)
+                elif phase.reference_type is ClusterResource.SNAPSHOT and not self.view.preserve_snapshot:
                     snapshots.add(phase.reference_id)
-        return releases, snapshots
+        return releases - retained_releases, snapshots

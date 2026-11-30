@@ -51,7 +51,7 @@ def run(args: argparse.Namespace) -> int:
     lines = args.file.read_text().splitlines()
 
     eco = args.ecosystem
-    with WorkflowDatabase(args.db) as db:
+    with WorkflowDatabase(args.db, args.cluster) as db:
         warn_if_legacy_database(db)
         ingest = Ingest(db, build_identity=lambda ref: eco.request_identity(ref, args))
         result = ingest.from_lines(lines)

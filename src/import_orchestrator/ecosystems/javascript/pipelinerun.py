@@ -67,7 +67,7 @@ def build_pipelinerun_manifest(
     builder_image: str,
     task_build_npm_package_bundle: str,
     task_assess_npm_compliance_bundle: str | None = None,
-    tl_npm_registry_url: str = config.DEFAULT_TL_NPM_REGISTRY_URL,
+    tl_npm_registry_url: str = config.TL_NPM_REGISTRY_URL_PROD,
     sbom_repository_url: str = "",
     pulp_read_secret_name: str = config.DEFAULT_PULP_READ_SECRET_NAME,
     git_auth_secret: str = config.GIT_AUTH_SECRET,

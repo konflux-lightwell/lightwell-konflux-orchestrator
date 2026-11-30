@@ -20,16 +20,13 @@ import json
 import re
 import sys
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Literal
 
 import requests
 
-from import_orchestrator.clients.kube_api import KubeAPI, KubeAuth, resolve_auth
-from import_orchestrator.constants import (
-    DEFERRABLE_QUOTA_RESOURCES,
-    FINGERPRINT_LABEL,
-    KONFLUX_RELEASE_URL_TEMPLATE,
-)
+from import_orchestrator.clients.kube_api import KubeAPI, resolve_auth
+from import_orchestrator.constants import DEFERRABLE_QUOTA_RESOURCES, FINGERPRINT_LABEL
 from import_orchestrator.models import PipelineRunStatus, PruneOutcome
 
 
@@ -108,14 +105,22 @@ class KubeClient:
     _KONFLUX_ITS_PASSING_STATUSES = frozenset({"TestPassed", "TestWarning"})
     _KONFLUX_ITS_PENDING_STATUSES = frozenset({"Pending", "InProgress"})
 
-    def __init__(self, namespace: str, cluster_api: str, kubearchive_api: str = ""):
+    def __init__(
+        self,
+        namespace: str,
+        cluster_api: str,
+        kubearchive_api: str = "",
+        *,
+        ui_ns_base: str,
+    ):
         self.namespace = namespace
         self.cluster_api = cluster_api
+        self.ui_ns_base = ui_ns_base
         auth = resolve_auth(cluster_api)
         self._api = KubeAPI(auth)
         self._ka_api: KubeAPI | None = None
         if kubearchive_api:
-            ka_auth = KubeAuth(server=kubearchive_api, token=auth.token, ca_cert=auth.ca_cert)
+            ka_auth = replace(auth, server=kubearchive_api)
             self._ka_api = KubeAPI(ka_auth)
 
     def _log_api_error(
@@ -800,4 +805,4 @@ class KubeClient:
 
     def release_url(self, application: str, release_name: str) -> str:
         """Build the Konflux UI URL for a Release page in this client's namespace."""
-        return KONFLUX_RELEASE_URL_TEMPLATE.format(namespace=self.namespace, application=application, name=release_name)
+        return f"{self.ui_ns_base}/{self.namespace}/applications/{application}/releases/{release_name}"

@@ -17,14 +17,12 @@ limitations under the License.
 from __future__ import annotations
 
 import argparse
-import os
 
 from import_orchestrator.commands.trigger import run_trigger
-from import_orchestrator.ecosystems.base import Ecosystem
-from import_orchestrator.ecosystems.java import config
+from import_orchestrator.ecosystems.java.ecosystem import JavaEcosystem
 
 
-def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> None:
+def register(subparsers: argparse._SubParsersAction, ecosystem: JavaEcosystem) -> None:
     """Register the 'trigger' subcommand with the given subparsers."""
     parser = subparsers.add_parser(
         "trigger",
@@ -46,12 +44,7 @@ def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> No
         default=None,
         help="Destination tag override (default: derived from source image)",
     )
-    parser.add_argument(
-        "--artifact-type",
-        choices=list(config.ARTIFACT_CONFIGS),
-        default=os.environ.get("LIGHTWELL_ARTIFACT_TYPE", "STAGE"),
-        help="Artifact type (default: STAGE, or LIGHTWELL_ARTIFACT_TYPE env var)",
-    )
+    ecosystem.add_target_argument(parser)
 
     parser.set_defaults(func=run, ecosystem=ecosystem)
 

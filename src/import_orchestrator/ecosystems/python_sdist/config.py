@@ -18,43 +18,35 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from import_orchestrator.clients.git import GitClient, GitError
+from import_orchestrator.ecosystems.targets import ClusterTargets, Target, lw_targets
 from import_orchestrator.engine.errors import TriggerError
 
 _GIT_SHA1_RE = re.compile(r"[0-9a-f]{40}")
 
 PYTHON_SDIST_DEFAULT_DB_PATH = "./python_sdist_import_state.db"
-NAMESPACE = "lightwell-python-tenant"
 PIPELINERUN_PREFIX = "python-sdist-ingest-"
 
-# Build targets, keyed by target name. Each supplies the Konflux application and
-# component labels applied to the PipelineRun, and whether the target produces a
-# Release CR (`skip_release`). Selected via `--target`.
-TARGET_CONFIGS: dict[str, dict] = {
-    "MIRROR": {
-        "app": "python-sdist-mirror",
-        "component": "python-sdist-mirror",
-        "service_account": "build-pipeline-python-sdist-mirror",
+STONE_PROD_P01 = ClusterTargets(
+    namespace="lightwell-python-tenant",
+    default_target="MIRROR",
+    image_repo_base="quay.io/redhat-user-workloads/lightwell-python-tenant",
+    targets={
+        "MIRROR": Target.for_application("python-sdist-mirror"),
+        "MIRROR-STAGE": Target.for_application("python-sdist-mirror-scratch"),
+        "SCRATCH": replace(Target.for_application("python-sdist-mirror-scratch"), skip_release=True),
     },
-    "MIRROR-STAGE": {
-        "app": "python-sdist-mirror-scratch",
-        "component": "python-sdist-mirror-scratch",
-        "service_account": "build-pipeline-python-sdist-mirror-scratch",
-    },
-    "SCRATCH": {
-        "app": "python-sdist-mirror-scratch",
-        "component": "python-sdist-mirror-scratch",
-        "service_account": "build-pipeline-python-sdist-mirror-scratch",
-        "skip_release": True,
-    },
-}
-DEFAULT_TARGET = "MIRROR"
-
-# Base of the destination image repository. sdist artifacts are pushed to
-# "<image_repo_base>/<app>/<component>:<package>-<version>".
-IMAGE_REPO_BASE = "quay.io/redhat-user-workloads/lightwell-python-tenant"
+)
+KFLUX_LW_P01 = ClusterTargets(
+    namespace="lightwell-python-tenant",
+    default_target="MIRROR",
+    image_repo_base="quay.io/redhat-user-workloads/lightwell-python-tenant",
+    targets=lw_targets("python-sdist", ("MIRROR", "MIRROR-STAGE"), target_type=Target),
+)
+CLUSTERS = {"stone-prod-p01": STONE_PROD_P01, "kflux-lw-p01": KFLUX_LW_P01}
 
 
 def pipeline_source_identity() -> tuple[str, str]:

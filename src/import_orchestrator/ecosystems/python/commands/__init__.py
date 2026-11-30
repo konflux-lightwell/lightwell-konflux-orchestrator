@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from import_orchestrator.ecosystems.python.commands import orchestrate, promote, trigger
+from import_orchestrator.commands import promote
+from import_orchestrator.ecosystems.python.commands import orchestrate, trigger
 
 __all__ = ["orchestrate", "promote", "trigger"]

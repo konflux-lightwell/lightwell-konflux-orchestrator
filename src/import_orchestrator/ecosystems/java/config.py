@@ -19,33 +19,34 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from import_orchestrator.ecosystems.targets import ClusterTargets, Target, lw_targets
+
 JAVA_DEFAULT_DB_PATH = "./java_import_state.db"
-RELEASE_PLAN = "pnc-import-java-pulp-validated-prod"
 VERIFICATION_PUBLIC_KEY_SECRET = "verification-public-key"
 PIPELINERUN_PREFIX = "pnc-import-"
 
-ARTIFACT_CONFIGS: dict[str, dict[str, str]] = {
-    "VALIDATED": {
-        "app": "pnc-import",
-        "service_account": "build-pipeline-pnc-import",
-        "dest_repo": "quay.io/redhat-user-workloads/lightwell-poc-tenant/pnc-import/pnc-import",
+STONE_PROD_P01 = ClusterTargets(
+    namespace="lightwell-poc-tenant",
+    default_target="STAGE",
+    image_repo_base="quay.io/redhat-user-workloads/lightwell-poc-tenant",
+    targets={
+        "VALIDATED": Target.for_application("pnc-import"),
+        "REMEDIATED": Target.for_application("pnc-import-remediated"),
+        "NOVEL": Target.for_application("pnc-import-novel"),
+        "STAGE": Target.for_application("pnc-import-stage"),
     },
-    "REMEDIATED": {
-        "app": "pnc-import-remediated",
-        "service_account": "build-pipeline-pnc-import-remediated",
-        "dest_repo": "quay.io/redhat-user-workloads/lightwell-poc-tenant/pnc-import-remediated/pnc-import-remediated",
-    },
-    "NOVEL": {
-        "app": "pnc-import-novel",
-        "service_account": "build-pipeline-pnc-import-novel",
-        "dest_repo": "quay.io/redhat-user-workloads/lightwell-poc-tenant/pnc-import-novel/pnc-import-novel",
-    },
-    "STAGE": {
-        "app": "pnc-import-stage",
-        "service_account": "build-pipeline-pnc-import-stage",
-        "dest_repo": "quay.io/redhat-user-workloads/lightwell-poc-tenant/pnc-import-stage/pnc-import-stage",
-    },
-}
+)
+KFLUX_LW_P01 = ClusterTargets(
+    namespace="lightwell-java-tenant",
+    default_target="VALIDATED",
+    image_repo_base="quay.io/redhat-user-workloads/lightwell-java-tenant",
+    targets=lw_targets(
+        "java",
+        ("VALIDATED", "VALIDATED-STAGE", "REMEDIATED", "REMEDIATED-STAGE", "NOVEL", "NOVEL-STAGE"),
+        target_type=Target,
+    ),
+)
+CLUSTERS = {"stone-prod-p01": STONE_PROD_P01, "kflux-lw-p01": KFLUX_LW_P01}
 
 
 def pipeline_definition_path() -> Path:

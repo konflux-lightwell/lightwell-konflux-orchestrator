@@ -17,57 +17,58 @@ limitations under the License.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from import_orchestrator.ecosystems.targets import ClusterTargets, Target, lw_targets
+
 PYTHON_DEFAULT_DB_PATH = "./python_import_state.db"
-NAMESPACE = "lightwell-python-tenant"
 PIPELINERUN_PREFIX = "python-build-"
 
-# Build targets, keyed by target name. Each supplies the Konflux application and
-# component labels applied to the PipelineRun, and whether the target produces a
-# Release CR (`releases`). Selected via `--target`.
-TARGET_CONFIGS: dict[str, dict] = {
-    "VALIDATED": {
-        "app": "python-validated",
-        "component": "python-validated",
-        "service_account": "build-pipeline-python-validated",
+
+@dataclass(frozen=True)
+class PythonTarget(Target):
+    build_type: str = "Backport"
+
+
+def _lw_build_targets(build_type: str, *names: str) -> dict[str, PythonTarget]:
+    targets = lw_targets("python", names, target_type=PythonTarget)
+    return {name: replace(target, build_type=build_type) for name, target in targets.items()}
+
+
+# Scratch exercises version rewriting without lightwell-builds lineage tags.
+SCRATCH = replace(PythonTarget.for_application("scratch-build"), build_type="Scratch", skip_release=True)
+
+STONE_PROD_P01 = ClusterTargets(
+    namespace="lightwell-python-tenant",
+    default_target="REMEDIATED",
+    image_repo_base="quay.io/redhat-user-workloads/lightwell-python-tenant",
+    targets={
+        "VALIDATED": replace(PythonTarget.for_application("python-validated"), build_type="Validated"),
+        "VALIDATED-STAGE": replace(PythonTarget.for_application("python-validated-stage"), build_type="Validated"),
+        "REMEDIATED": PythonTarget.for_application("remediated-build"),
+        "NOVEL": replace(PythonTarget.for_application("python-novel"), build_type="Novel"),
+        "SCRATCH": SCRATCH,
     },
-    "VALIDATED-STAGE": {
-        "app": "python-validated-stage",
-        "component": "python-validated-stage",
-        "service_account": "build-pipeline-python-validated-stage",
+)
+KFLUX_LW_P01 = ClusterTargets(
+    namespace="lightwell-python-tenant",
+    default_target="REMEDIATED",
+    image_repo_base="quay.io/redhat-user-workloads/lightwell-python-tenant",
+    targets={
+        **_lw_build_targets("Validated", "VALIDATED", "VALIDATED-STAGE"),
+        **_lw_build_targets("Backport", "REMEDIATED", "REMEDIATED-STAGE"),
+        **_lw_build_targets("Novel", "NOVEL", "NOVEL-STAGE"),
+        "SCRATCH": replace(
+            PythonTarget.for_application("python-scratch-build"), build_type="Scratch", skip_release=True
+        ),
     },
-    "REMEDIATED": {
-        "app": "remediated-build",
-        "component": "remediated-build",
-        "service_account": "build-pipeline-remediated-build",
-    },
-    "NOVEL": {
-        "app": "python-novel",
-        "component": "python-novel",
-        "service_account": "build-pipeline-python-novel",
-        "build_type": "Novel",
-    },
-    "SCRATCH": {
-        "app": "scratch-build",
-        "component": "scratch-build",
-        "service_account": "build-pipeline-scratch-build",
-        "skip_release": True,
-        # Scratch builds exercise reversioning without the lightwell-builds lineage
-        # tags: source-to-sdist applies a fixed +rhlw.0 suffix and fails if the
-        # version rewrite changes nothing. Used to validate build-config changes.
-        "build_type": "Scratch",
-    },
-}
-DEFAULT_TARGET = "REMEDIATED"
+)
+CLUSTERS = {"stone-prod-p01": STONE_PROD_P01, "kflux-lw-p01": KFLUX_LW_P01}
 
 # Base of the per-package lightwell-builds source repositories. Each package
 # lives at "<repo_base>/pypi.org-<package>".
 LIGHTWELL_BUILDS_REPO_BASE = "https://gitlab.cee.redhat.com/lightwell/lightwell-builds"
-
-# Base of the destination image repository. Built wheels are pushed to
-# "<image_repo_base>/<package>:<version>".
-IMAGE_REPO_BASE = "quay.io/redhat-user-workloads/lightwell-python-tenant"
 
 # Secret bound to the git-auth workspace. The clone task uses it to authenticate
 # against the lightwell-builds git repositories.

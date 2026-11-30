@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
+from import_orchestrator.clusters import DEFAULT_CLUSTER
 from import_orchestrator.models import (
     Attempt,
     AttemptPhase,
@@ -29,6 +30,31 @@ from import_orchestrator.models import (
     Phase,
     PhaseStatus,
     Request,
+)
+
+
+class ClusterDatabaseError(ValueError):
+    """The selected cluster cannot use this state database."""
+
+
+def reset_cluster_db(path: Path, cluster: str) -> bool:
+    """Clear the selected cluster's workflow history."""
+    if not path.exists():
+        return False
+    with WorkflowDatabase(path, cluster) as db:
+        assert db.conn is not None
+        with db.conn:
+            db.conn.execute("DELETE FROM requests WHERE cluster = ?", (cluster,))
+            if cluster == DEFAULT_CLUSTER:
+                db.conn.execute("DROP TABLE IF EXISTS import_items")
+    return True
+
+
+# Follow the parent request to scope child queries to the selected cluster.
+_CLUSTER_ATTEMPTS = "SELECT a.* FROM attempts a JOIN requests r ON r.id = a.request_id WHERE r.cluster = ?"
+_CLUSTER_PHASES = (
+    "SELECT p.* FROM attempt_phases p JOIN attempts a ON a.id = p.attempt_id "
+    "JOIN requests r ON r.id = a.request_id WHERE r.cluster = ?"
 )
 
 
@@ -52,7 +78,8 @@ class WorkflowDatabase:
             )
     """
 
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, cluster: str = DEFAULT_CLUSTER):
+        self.cluster = cluster
         self.db_path = db_path
         self.conn: sqlite3.Connection | None = None
         self._legacy_item_count: int | None = None
@@ -62,7 +89,12 @@ class WorkflowDatabase:
         self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
-        self._initialize_schema()
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+            self._initialize_schema()
+        except BaseException:
+            self.conn.close()
+            raise
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
@@ -93,6 +125,8 @@ class WorkflowDatabase:
         is performed.
         """
         assert self.conn is not None
+        if self.cluster != DEFAULT_CLUSTER:
+            return 0
         cursor = self.conn.cursor()
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='import_items'")
         if cursor.fetchone() is None:
@@ -105,10 +139,15 @@ class WorkflowDatabase:
         assert self.conn is not None
         cursor = self.conn.cursor()
 
+        columns = {row["name"] for row in cursor.execute("PRAGMA table_info(requests)")}
+        if columns and "cluster" not in columns:
+            raise ClusterDatabaseError(f"{self.db_path} uses the old workflow schema. Start with a fresh database.")
+
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS requests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cluster TEXT NOT NULL,
                 namespace TEXT NOT NULL,
                 application TEXT NOT NULL,
                 component TEXT NOT NULL,
@@ -119,7 +158,8 @@ class WorkflowDatabase:
                 source_repo TEXT NOT NULL DEFAULT '',
                 created_at TIMESTAMP NOT NULL,
                 pruned_at TIMESTAMP,
-                UNIQUE(namespace, application, component, pipeline, release_plan, target, artifact, source_repo)
+                UNIQUE(cluster, namespace, application, component, pipeline,
+                       release_plan, target, artifact, source_repo)
             )
         """
         )
@@ -128,7 +168,7 @@ class WorkflowDatabase:
             """
             CREATE TABLE IF NOT EXISTS attempts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                request_id INTEGER NOT NULL REFERENCES requests(id),
+                request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
                 created_at TIMESTAMP NOT NULL
             )
         """
@@ -138,7 +178,7 @@ class WorkflowDatabase:
             """
             CREATE TABLE IF NOT EXISTS attempt_phases (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                attempt_id INTEGER NOT NULL REFERENCES attempts(id),
+                attempt_id INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
                 status TEXT NOT NULL,
                 reference_type TEXT,
@@ -185,10 +225,22 @@ class WorkflowDatabase:
         cursor.execute(
             """
             INSERT OR IGNORE INTO requests
-                (namespace, application, component, pipeline, release_plan, artifact, target, source_repo, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (cluster, namespace, application, component, pipeline, release_plan,
+                 artifact, target, source_repo, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-            (namespace, application, component, pipeline, release_plan, artifact, target, source_repo, now),
+            (
+                self.cluster,
+                namespace,
+                application,
+                component,
+                pipeline,
+                release_plan,
+                artifact,
+                target,
+                source_repo,
+                now,
+            ),
         )
         was_inserted = cursor.rowcount > 0
         self.conn.commit()
@@ -196,10 +248,10 @@ class WorkflowDatabase:
         cursor.execute(
             """
             SELECT * FROM requests
-            WHERE namespace = ? AND application = ? AND component = ? AND pipeline = ?
+            WHERE cluster = ? AND namespace = ? AND application = ? AND component = ? AND pipeline = ?
               AND release_plan = ? AND target = ? AND artifact = ? AND source_repo = ?
         """,
-            (namespace, application, component, pipeline, release_plan, target, artifact, source_repo),
+            (self.cluster, namespace, application, component, pipeline, release_plan, target, artifact, source_repo),
         )
         return self._row_to_request(cursor.fetchone()), was_inserted
 
@@ -207,7 +259,7 @@ class WorkflowDatabase:
         """Look up a Request by id."""
         assert self.conn is not None
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM requests WHERE id = ?", (request_id,))
+        cursor.execute("SELECT * FROM requests WHERE id = ? AND cluster = ?", (request_id, self.cluster))
         row = cursor.fetchone()
         return self._row_to_request(row) if row else None
 
@@ -215,7 +267,7 @@ class WorkflowDatabase:
         """Return every Request, ordered by id."""
         assert self.conn is not None
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM requests ORDER BY id")
+        cursor.execute("SELECT * FROM requests WHERE cluster = ? ORDER BY id", (self.cluster,))
         return [self._row_to_request(row) for row in cursor.fetchall()]
 
     def mark_pruned(self, request_id: int) -> None:
@@ -223,7 +275,9 @@ class WorkflowDatabase:
         assert self.conn is not None
         cursor = self.conn.cursor()
         now = datetime.now(timezone.utc).isoformat()
-        cursor.execute("UPDATE requests SET pruned_at = ? WHERE id = ?", (now, request_id))
+        cursor.execute(
+            "UPDATE requests SET pruned_at = ? WHERE id = ? AND cluster = ?", (now, request_id, self.cluster)
+        )
         self.conn.commit()
 
     # -- Attempts ----------------------------------------------------------
@@ -244,6 +298,8 @@ class WorkflowDatabase:
         """
         assert self.conn is not None
         cursor = self.conn.cursor()
+        if self.get_request(request_id) is None:
+            raise ValueError(f"Unknown request {request_id} for cluster {self.cluster}")
         now = datetime.now(timezone.utc)
         try:
             cursor.execute(
@@ -283,7 +339,7 @@ class WorkflowDatabase:
         """Look up an Attempt by id."""
         assert self.conn is not None
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM attempts WHERE id = ?", (attempt_id,))
+        cursor.execute(_CLUSTER_ATTEMPTS + " AND a.id = ?", (self.cluster, attempt_id))
         row = cursor.fetchone()
         return self._row_to_attempt(row) if row else None
 
@@ -291,7 +347,7 @@ class WorkflowDatabase:
         """Return all Attempts for a Request, oldest first."""
         assert self.conn is not None
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM attempts WHERE request_id = ? ORDER BY id", (request_id,))
+        cursor.execute(_CLUSTER_ATTEMPTS + " AND a.request_id = ? ORDER BY a.id", (self.cluster, request_id))
         return [self._row_to_attempt(row) for row in cursor.fetchall()]
 
     def latest_attempt(self, request_id: int) -> Attempt | None:
@@ -299,8 +355,8 @@ class WorkflowDatabase:
         assert self.conn is not None
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT * FROM attempts WHERE request_id = ? ORDER BY id DESC LIMIT 1",
-            (request_id,),
+            _CLUSTER_ATTEMPTS + " AND a.request_id = ? ORDER BY a.id DESC LIMIT 1",
+            (self.cluster, request_id),
         )
         row = cursor.fetchone()
         return self._row_to_attempt(row) if row else None
@@ -342,6 +398,8 @@ class WorkflowDatabase:
         )
         existing = self.get_phase(attempt_id, name)
         if existing is None:
+            if self.get_attempt(attempt_id) is None:
+                raise ValueError(f"Unknown attempt {attempt_id} for cluster {self.cluster}")
             return self._insert_phase(incoming)
         return self._update_phase(existing, incoming)
 
@@ -399,8 +457,8 @@ class WorkflowDatabase:
         assert self.conn is not None
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT * FROM attempt_phases WHERE attempt_id = ? AND name = ?",
-            (attempt_id, name.value),
+            _CLUSTER_PHASES + " AND p.attempt_id = ? AND p.name = ?",
+            (self.cluster, attempt_id, name.value),
         )
         row = cursor.fetchone()
         return self._row_to_phase(row) if row else None
@@ -409,7 +467,7 @@ class WorkflowDatabase:
         """Return all phases recorded for an Attempt, ordered by id."""
         assert self.conn is not None
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM attempt_phases WHERE attempt_id = ? ORDER BY id", (attempt_id,))
+        cursor.execute(_CLUSTER_PHASES + " AND p.attempt_id = ? ORDER BY p.id", (self.cluster, attempt_id))
         return [self._row_to_phase(row) for row in cursor.fetchall()]
 
     # -- Derived views -----------------------------------------------------
@@ -429,14 +487,17 @@ class WorkflowDatabase:
         """Return how many Attempts a Request has had."""
         assert self.conn is not None
         cursor = self.conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM attempts WHERE request_id = ?", (request_id,))
+        cursor.execute(
+            "SELECT COUNT(*) FROM attempts a JOIN requests r ON r.id = a.request_id WHERE r.cluster = ? AND r.id = ?",
+            (self.cluster, request_id),
+        )
         return cursor.fetchone()[0]
 
     def count_requests(self) -> int:
         """Return the total number of Requests."""
         assert self.conn is not None
         cursor = self.conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM requests")
+        cursor.execute("SELECT COUNT(*) FROM requests WHERE cluster = ?", (self.cluster,))
         return cursor.fetchone()[0]
 
     # -- Row mappers -------------------------------------------------------
@@ -444,7 +505,7 @@ class WorkflowDatabase:
     def _get_phase_by_id(self, phase_id: int) -> AttemptPhase | None:
         assert self.conn is not None
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM attempt_phases WHERE id = ?", (phase_id,))
+        cursor.execute(_CLUSTER_PHASES + " AND p.id = ?", (self.cluster, phase_id))
         row = cursor.fetchone()
         return self._row_to_phase(row) if row else None
 

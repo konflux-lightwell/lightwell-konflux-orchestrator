@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from import_orchestrator.cli import make_parser
+from import_orchestrator.clusters import KFLUX_LW_P01_UI
 from import_orchestrator.ecosystems.python.commands.trigger import run
 
 
@@ -124,7 +125,7 @@ class TestTriggerArgParsing:
 
 
 def _args(**overrides):
-    base = dict(ref="ntplib==0.4.0", ecosystem=MagicMock())
+    base = dict(cluster="stone-prod-p01", ref="ntplib==0.4.0", ecosystem=MagicMock())
     base.update(overrides)
     return argparse.Namespace(**base)
 
@@ -155,3 +156,15 @@ class TestTriggerRun:
 
         namespace_arg = mock_kube_cls.call_args[0][0]
         assert namespace_arg == "lightwell-python-tenant"
+
+    @patch("import_orchestrator.commands.trigger.KubeClient")
+    def test_selects_lw_endpoints(self, mock_kube_cls, monkeypatch):
+        monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
+        eco = MagicMock(namespace="lightwell-python-tenant")
+        assert run(_args(ecosystem=eco, cluster="kflux-lw-p01")) == 0
+        mock_kube_cls.assert_called_once_with(
+            eco.namespace,
+            f"{KFLUX_LW_P01_UI}/api/k8s",
+            f"{KFLUX_LW_P01_UI}/api/k8s/plugins/kubearchive",
+            ui_ns_base=f"{KFLUX_LW_P01_UI}/ns",
+        )

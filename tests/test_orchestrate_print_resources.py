@@ -187,6 +187,7 @@ class TestPrintReleaseChain:
 class TestRunOrchestratePrintResourcesDispatch:
     def test_print_resources_flag_routes_to_preview(self, tmp_path: Path, capsys):
         args = argparse.Namespace(
+            cluster="stone-prod-p01",
             db=tmp_path / "state.db",
             print_resources=True,
             ecosystem=_eco(),
@@ -217,6 +218,7 @@ class TestPruneFlag:
             build_pipelinerun=lambda ref, args: _manifest(),
         )
         args = argparse.Namespace(
+            cluster="stone-prod-p01",
             db=tmp_path / "state.db",
             print_resources=False,
             ecosystem=eco,
@@ -262,6 +264,7 @@ class TestPruneFlag:
                 }
 
         args = argparse.Namespace(
+            cluster="stone-prod-p01",
             db=tmp_path / "state.db",
             print_resources=False,
             ecosystem=_Eco(),

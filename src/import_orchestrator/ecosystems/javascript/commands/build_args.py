@@ -21,16 +21,12 @@ import os
 import sys
 
 from import_orchestrator.ecosystems.javascript import config
+from import_orchestrator.ecosystems.javascript.ecosystem import JavaScriptEcosystem
 
 
-def add_build_args(parser: argparse.ArgumentParser) -> None:
+def add_build_args(parser: argparse.ArgumentParser, ecosystem: JavaScriptEcosystem) -> None:
     """Attach shared javascript build CLI flags."""
-    parser.add_argument(
-        "--target",
-        choices=list(config.TARGET_CONFIGS),
-        default=os.environ.get("LIGHTWELL_JAVASCRIPT_TARGET", config.DEFAULT_TARGET),
-        help=f"Build target (default: {config.DEFAULT_TARGET}, or LIGHTWELL_JAVASCRIPT_TARGET)",
-    )
+    ecosystem.add_target_argument(parser)
     parser.add_argument(
         "--source-git-url",
         default=os.environ.get("LIGHTWELL_JAVASCRIPT_SOURCE_GIT_URL", config.DEFAULT_SOURCE_GIT_URL),
@@ -80,6 +76,9 @@ def add_build_args(parser: argparse.ArgumentParser) -> None:
             "or LIGHTWELL_JAVASCRIPT_PULP_READ_SECRET_NAME)"
         ),
     )
+    suffix_targets = ", ".join(
+        name for name, target in ecosystem.targets.items() if target.allow_publish_version_suffix
+    )
     parser.add_argument(
         "--sbom-repository-url",
         default=os.environ.get("LIGHTWELL_JAVASCRIPT_SBOM_REPOSITORY_URL") or None,
@@ -95,8 +94,7 @@ def add_build_args(parser: argparse.ArgumentParser) -> None:
         metavar="SUFFIX",
         help=(
             "Have the recipes publish <version>-SUFFIX instead of <version> (e.g. lwci.0), "
-            "to exercise re-versioning without editing the manifest. "
-            "Validated SCRATCH target only."
+            f"to exercise re-versioning without editing the manifest. Allowed targets: {suffix_targets or 'none'}."
         ),
     )
 
@@ -104,16 +102,17 @@ def add_build_args(parser: argparse.ArgumentParser) -> None:
 def check_build_args(args: argparse.Namespace) -> bool:
     """Reject build flag combinations argparse cannot express; print the error to stderr."""
     suffix = getattr(args, "publish_version_suffix", None)
-    target = getattr(args, "target", config.DEFAULT_TARGET)
-    cfg = config.TARGET_CONFIGS[target]
-    if suffix and not cfg.get("allow_publish_version_suffix", False):
-        allowed = ", ".join(t for t, c in config.TARGET_CONFIGS.items() if c.get("allow_publish_version_suffix"))
+    ecosystem: JavaScriptEcosystem = args.ecosystem
+    target = getattr(args, "target", ecosystem.default_target)
+    cfg = ecosystem.targets[target]
+    if suffix and not cfg.allow_publish_version_suffix:
+        allowed = ", ".join(t for t, c in ecosystem.targets.items() if c.allow_publish_version_suffix)
         print(
             f"ERROR: --publish-version-suffix is not allowed for target {target} (allowed: {allowed})",
             file=sys.stderr,
         )
         return False
-    if not cfg.get("include_assess", True):
+    if not cfg.include_assess:
         forbidden = [
             flag
             for flag, attr in (

@@ -122,6 +122,7 @@ class TestTriggerRegister:
 
 def _args(**overrides):
     base = dict(
+        cluster="stone-prod-p01",
         source_image="quay.io/repo:tag@sha256:abc",
         tag=None,
         artifact_type="VALIDATED",

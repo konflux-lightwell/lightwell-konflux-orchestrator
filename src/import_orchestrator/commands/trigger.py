@@ -20,7 +20,8 @@ import argparse
 import sys
 
 from import_orchestrator.clients import KubeClient
-from import_orchestrator.constants import CLUSTER_API, EXIT_DEFERRED, KUBEARCHIVE_API
+from import_orchestrator.clusters import cluster_endpoints
+from import_orchestrator.constants import EXIT_DEFERRED
 from import_orchestrator.engine.errors import QuotaDeferred, TriggerError
 
 
@@ -32,7 +33,8 @@ def run_trigger(args: argparse.Namespace, ref: str) -> int:
     """
     try:
         eco = args.ecosystem
-        kube = KubeClient(eco.namespace, CLUSTER_API, KUBEARCHIVE_API)
+        cluster = cluster_endpoints(args.cluster)
+        kube = KubeClient(eco.namespace, cluster.api, cluster.archive_api, ui_ns_base=cluster.ui_ns_base)
         manifest = eco.build_pipelinerun(ref, args)
         pr_name = kube.create_pipelinerun(manifest)
 

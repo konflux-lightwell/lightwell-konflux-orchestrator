@@ -22,6 +22,13 @@ import requests
 
 from import_orchestrator.clients import KubeClient
 from import_orchestrator.clients.kube_api import KubeAuth
+from import_orchestrator.clusters import (
+    KFLUX_LW_P01,
+    KFLUX_LW_P01_PROXY,
+    KFLUX_LW_P01_UI,
+    STONE_PROD_P01,
+    cluster_endpoints,
+)
 from import_orchestrator.engine.errors import QuotaDeferred, ReleaseError, TriggerError
 from import_orchestrator.models import PruneOutcome
 
@@ -31,6 +38,12 @@ class MockedKubeClient(KubeClient):
 
     _mock_api: MagicMock
     _mock_ka_api: MagicMock
+
+
+def test_kube_client_requires_ui_ns_base():
+    with patch("import_orchestrator.clients.kube.resolve_auth"):
+        with pytest.raises(TypeError, match="ui_ns_base"):
+            KubeClient("test-ns", "https://api.example.com:6443")  # type: ignore[call-arg]
 
 
 def _make_kube_client(monkeypatch, token=None, kubearchive_api="") -> MockedKubeClient:
@@ -51,6 +64,7 @@ def _make_kube_client(monkeypatch, token=None, kubearchive_api="") -> MockedKube
                 namespace="test-ns",
                 cluster_api="https://api.example.com:6443",
                 kubearchive_api=kubearchive_api,
+                ui_ns_base=STONE_PROD_P01.ui_ns_base,
             )
     client._mock_api = mock_api
     if mock_ka_api is not None:
@@ -255,6 +269,23 @@ class TestPipelinerunQuotaExhausted:
 
 
 class TestKubeClientInit:
+    def test_lw_kubeconfig_uses_archive_plugin(self, monkeypatch):
+        monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
+        assert cluster_endpoints("kflux-lw-p01") == KFLUX_LW_P01_PROXY
+        assert KFLUX_LW_P01_PROXY.archive_api == f"{KFLUX_LW_P01_PROXY.api}/plugins/kubearchive"
+
+    def test_lw_service_account_uses_private_api_and_archive(self, monkeypatch):
+        monkeypatch.setenv("KONFLUX_TOKEN", "lw-token")
+        cluster = cluster_endpoints("kflux-lw-p01")
+        client = KubeClient("tenant", cluster.api, cluster.archive_api, ui_ns_base=cluster.ui_ns_base)
+
+        assert client._api._url("/apis") == f"{KFLUX_LW_P01.api}/apis"
+        assert client._ka_api is not None
+        assert client._ka_api._url("/apis") == f"{KFLUX_LW_P01.archive_api}/apis"
+        for api in (client._api, client._ka_api):
+            assert api._session.headers["Authorization"] == "Bearer lw-token"
+        assert client.release_url("app", "rel") == f"{KFLUX_LW_P01_UI}/ns/tenant/applications/app/releases/rel"
+
     def test_ka_api_is_none_when_not_configured(self, kube: MockedKubeClient):
         assert kube._ka_api is None
 

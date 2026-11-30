@@ -45,10 +45,42 @@ class TestResolveAuth:
         monkeypatch.setenv("KUBECONFIG", str(kc_path))
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
-        auth = resolve_auth("unused-in-local-mode")
+        auth = resolve_auth("https://api.example.com:6443")
         assert auth.token == "my-oauth-token"
         assert auth.server == "https://api.example.com:6443"
         assert auth.ca_cert is None
+
+    def test_selects_credentials_for_requested_endpoint(self, tmp_path, monkeypatch):
+        config = {
+            "current-context": "p0",
+            "contexts": [
+                {"name": "p0", "context": {"cluster": "p0", "user": "p0-user"}},
+                {"name": "lw", "context": {"cluster": "lw", "user": "lw-user"}},
+            ],
+            "clusters": [
+                {"name": "p0", "cluster": {"server": "https://p0"}},
+                {"name": "lw", "cluster": {"server": "https://lw/api/k8s/"}},
+            ],
+            "users": [
+                {"name": "p0-user", "user": {"token": "p0-token"}},
+                {"name": "lw-user", "user": {"token": "lw-token"}},
+            ],
+        }
+        path = tmp_path / "config"
+        monkeypatch.setenv("KUBECONFIG", str(path))
+        monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
+        path.write_text(yaml.safe_dump(config))
+        assert resolve_auth("https://lw/api/k8s") == KubeAuth("https://lw/api/k8s", "lw-token", None)
+        with pytest.raises(RuntimeError, match="No kubeconfig context matches"):
+            resolve_auth("https://lw")
+
+        config["contexts"].append({"name": "lw-other", "context": {"cluster": "lw", "user": "other"}})
+        path.write_text(yaml.safe_dump(config))
+        with pytest.raises(RuntimeError, match="Multiple kubeconfig contexts match"):
+            resolve_auth("https://lw/api/k8s")
+        config["current-context"] = "lw"
+        path.write_text(yaml.safe_dump(config))
+        assert resolve_auth("https://lw/api/k8s").token == "lw-token"
 
     def test_reads_certificate_authority(self, tmp_path, monkeypatch):
         kubeconfig = {
@@ -62,7 +94,7 @@ class TestResolveAuth:
         monkeypatch.setenv("KUBECONFIG", str(kc_path))
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
-        auth = resolve_auth("unused")
+        auth = resolve_auth("https://x")
         assert auth.ca_cert == "/path/to/ca.crt"
 
     def test_raises_when_no_token_in_kubeconfig(self, tmp_path, monkeypatch):
@@ -78,7 +110,7 @@ class TestResolveAuth:
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
         with pytest.raises(RuntimeError, match="has no 'token' field in"):
-            resolve_auth("unused")
+            resolve_auth("https://x")
 
     def test_raises_when_kubeconfig_missing(self, tmp_path, monkeypatch):
         kc_path = tmp_path / "nonexistent"
@@ -86,7 +118,7 @@ class TestResolveAuth:
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
         with pytest.raises(RuntimeError, match="Kubeconfig file not found"):
-            resolve_auth("unused")
+            resolve_auth("https://x")
 
     def test_raises_when_kubeconfig_invalid_yaml(self, tmp_path, monkeypatch):
         kc_path = tmp_path / "invalid.yaml"
@@ -95,20 +127,21 @@ class TestResolveAuth:
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
         with pytest.raises(RuntimeError, match="Failed to parse kubeconfig YAML"):
-            resolve_auth("unused")
+            resolve_auth("https://x")
 
     def test_raises_when_no_current_context(self, tmp_path, monkeypatch):
         kc_path = tmp_path / "kubeconfig"
-        kc_path.write_text(yaml.dump({"contexts": []}))
+        kc_path.write_text(yaml.dump({"contexts": [], "clusters": []}))
         monkeypatch.setenv("KUBECONFIG", str(kc_path))
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
-        with pytest.raises(RuntimeError, match="No 'current-context' set"):
-            resolve_auth("unused")
+        with pytest.raises(RuntimeError, match="No kubeconfig context matches"):
+            resolve_auth("https://x")
 
     def test_raises_when_context_not_found(self, tmp_path, monkeypatch):
         kubeconfig = {
             "current-context": "ctx-x",
+            "clusters": [],
             "contexts": [{"name": "ctx-y", "context": {}}],
         }
         kc_path = tmp_path / "kubeconfig"
@@ -116,8 +149,8 @@ class TestResolveAuth:
         monkeypatch.setenv("KUBECONFIG", str(kc_path))
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
-        with pytest.raises(RuntimeError, match="Context 'ctx-x' not found"):
-            resolve_auth("unused")
+        with pytest.raises(RuntimeError, match="No kubeconfig context matches"):
+            resolve_auth("https://x")
 
     def test_raises_when_cluster_not_found(self, tmp_path, monkeypatch):
         kubeconfig = {
@@ -130,8 +163,8 @@ class TestResolveAuth:
         monkeypatch.setenv("KUBECONFIG", str(kc_path))
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
-        with pytest.raises(RuntimeError, match="Cluster 'missing-cluster' not found"):
-            resolve_auth("unused")
+        with pytest.raises(RuntimeError, match="No kubeconfig context matches"):
+            resolve_auth("https://x")
 
     def test_raises_when_user_not_found(self, tmp_path, monkeypatch):
         kubeconfig = {
@@ -146,7 +179,7 @@ class TestResolveAuth:
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
         with pytest.raises(RuntimeError, match="User 'missing-user' not found"):
-            resolve_auth("unused")
+            resolve_auth("https://x")
 
     def test_raises_when_cluster_has_no_server(self, tmp_path, monkeypatch):
         kubeconfig = {
@@ -160,8 +193,8 @@ class TestResolveAuth:
         monkeypatch.setenv("KUBECONFIG", str(kc_path))
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
-        with pytest.raises(RuntimeError, match="has no 'server' URL"):
-            resolve_auth("unused")
+        with pytest.raises(RuntimeError, match="No kubeconfig context matches"):
+            resolve_auth("https://x")
 
     def test_custom_kubeconfig_path(self, tmp_path, monkeypatch):
         kubeconfig = {
@@ -176,7 +209,7 @@ class TestResolveAuth:
         monkeypatch.setenv("KUBECONFIG", str(custom_path))
         monkeypatch.delenv("KONFLUX_TOKEN", raising=False)
 
-        auth = resolve_auth("unused")
+        auth = resolve_auth("https://custom.example.com")
         assert auth.token == "custom-token"
         assert auth.server == "https://custom.example.com"
 

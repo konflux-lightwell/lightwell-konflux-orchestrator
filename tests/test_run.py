@@ -19,6 +19,9 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from import_orchestrator.cli import main
 from import_orchestrator.commands.run import run_single
 from import_orchestrator.database import WorkflowDatabase
 from import_orchestrator.engine import ImportOrchestrator, PipelineMonitor, PruneMonitor
@@ -53,7 +56,15 @@ def _make_eco(**overrides):
 
 def _args(**overrides):
     eco = overrides.pop("ecosystem", None) or _make_eco()
-    base = dict(ecosystem=eco, max_retries=3, poll_interval=0, db_explicit=False, db=None, output_json=None)
+    base = dict(
+        cluster="stone-prod-p01",
+        ecosystem=eco,
+        max_retries=3,
+        poll_interval=0,
+        db_explicit=False,
+        db=None,
+        output_json=None,
+    )
     base.update(overrides)
     return argparse.Namespace(**base)
 
@@ -336,3 +347,32 @@ class TestSkipRelease:
 
     def test_no_target_does_not_skip_release(self, tmp_path, monkeypatch):
         assert self._captured_skip_release(tmp_path, monkeypatch, _args()) is False
+
+
+@pytest.mark.parametrize("target", ["VALIDATED", "VALIDATED-STAGE"])
+def test_lw_run_releases_only_for_stage_target(monkeypatch, target):
+    def finish_build(orchestrator):
+        (request,) = orchestrator.view.requests()
+        assert request.application == "python-validated"
+        _record_phases(orchestrator.view.db, PhaseStatus.SUCCESS, pipelinerun="build", snapshot="built-snapshot")
+        orchestrator.update_release_statuses()
+        orchestrator.update_release_statuses()
+        return 0
+
+    argv = ["orchestrator", "--cluster", "kflux-lw-p01", "python", "run", _REF, "--target", target]
+    monkeypatch.setattr("sys.argv", argv)
+    with (
+        patch("import_orchestrator.commands.run.KubeClient") as client,
+        patch.object(ImportOrchestrator, "run_until_complete", finish_build),
+    ):
+        kube = client.return_value
+        kube.find_release_for_snapshot_and_plan.return_value = None
+        kube.create_release.return_value = "staging-release"
+        kube.get_release_status.return_value = "True"
+        assert main() == 0
+        if target == "VALIDATED-STAGE":
+            kube.create_release.assert_called_once()
+            assert kube.create_release.call_args.args[:2] == ("built-snapshot", "python-validated-to-stage")
+        else:
+            kube.create_release.assert_not_called()
+        kube.find_release_plan_for_snapshot.assert_not_called()

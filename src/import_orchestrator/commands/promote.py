@@ -21,8 +21,9 @@ import sys
 import time
 
 from import_orchestrator.clients import KubeClient
+from import_orchestrator.clusters import cluster_endpoints
 from import_orchestrator.commands.run import _emit_result
-from import_orchestrator.constants import CLUSTER_API, DEFAULT_POLL_INTERVAL, EXIT_DEFERRED, KUBEARCHIVE_API
+from import_orchestrator.constants import DEFAULT_POLL_INTERVAL, EXIT_DEFERRED
 from import_orchestrator.ecosystems.base import Ecosystem
 from import_orchestrator.engine.errors import QuotaDeferred, ReleaseError
 
@@ -42,29 +43,19 @@ def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> No
         "promote",
         help="Promote an already-built Snapshot by releasing it against a second ReleasePlan",
         description=(
-            "Create a Release for an existing Snapshot against a named ReleasePlan and "
-            "wait for it to finish. Nothing is rebuilt: promotion re-releases the exact "
-            "content that was already built and verified, which is what makes it a "
-            "promotion rather than a second build. Intended for moving remediated Python "
-            "content from staging to production once its Cumulative Ticket is cleared for "
-            "release, but nothing here is specific to that policy -- the caller decides "
-            "when promotion is warranted and which plan to target."
+            "Release an existing Konflux Snapshot against the specified ReleasePlan and wait for the outcome. "
+            "To promote from staging to production, pass the staged Snapshot and its production ReleasePlan."
         ),
     )
 
     parser.add_argument(
         "snapshot",
-        help="Name of the existing Konflux Snapshot to promote (e.g. remediated-build-xyz12)",
+        help="Name of the existing Konflux Snapshot to promote",
     )
     parser.add_argument(
         "--release-plan",
         required=True,
-        help=(
-            "ReleasePlan to release the snapshot against (e.g. remediated-build-prod). "
-            "Required and never inferred: a snapshot's application maps to more than one "
-            "plan once a production plan exists, and the difference between them is the "
-            "difference between publishing to staging and publishing to production."
-        ),
+        help="Name of the ReleasePlan to use for this Snapshot",
     )
     parser.add_argument(
         "--poll-interval",
@@ -120,7 +111,8 @@ def _payload(
 def promote(args: argparse.Namespace) -> int:
     """Execute the promote subcommand."""
     eco = args.ecosystem
-    kube = KubeClient(eco.namespace, CLUSTER_API, KUBEARCHIVE_API)
+    cluster = cluster_endpoints(args.cluster)
+    kube = KubeClient(eco.namespace, cluster.api, cluster.archive_api, ui_ns_base=cluster.ui_ns_base)
 
     # Scoped to the target plan: the snapshot almost certainly has a successful
     # Release against the *stage* plan already, and that must not be mistaken for

@@ -17,15 +17,13 @@ limitations under the License.
 from __future__ import annotations
 
 import argparse
-import os
 
 from import_orchestrator.commands.run import run_single
 from import_orchestrator.constants import DEFAULT_MAX_RETRIES, DEFAULT_POLL_INTERVAL
-from import_orchestrator.ecosystems.base import Ecosystem
-from import_orchestrator.ecosystems.python_sdist import config
+from import_orchestrator.ecosystems.python_sdist.ecosystem import PythonSdistEcosystem
 
 
-def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> None:
+def register(subparsers: argparse._SubParsersAction, ecosystem: PythonSdistEcosystem) -> None:
     """Register the 'run' subcommand with the given subparsers."""
     parser = subparsers.add_parser(
         "run",
@@ -44,12 +42,7 @@ def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> No
         "ref",
         help="Package reference to ingest, in the form package==version (e.g. ntplib==0.4.0)",
     )
-    parser.add_argument(
-        "--target",
-        choices=list(config.TARGET_CONFIGS),
-        default=os.environ.get("LIGHTWELL_PYTHON_SDIST_TARGET", config.DEFAULT_TARGET),
-        help=f"Ingestion target (default: {config.DEFAULT_TARGET}, or LIGHTWELL_PYTHON_SDIST_TARGET env var)",
-    )
+    ecosystem.add_target_argument(parser)
     parser.add_argument(
         "--source-registries",
         default="pypi.org",

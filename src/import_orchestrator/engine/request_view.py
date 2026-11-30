@@ -36,11 +36,20 @@ class RequestView:
     ``max_retries`` retries after the first attempt). A Request whose ``pruned_at`` is
     set is never retriable: its cluster objects have been deleted, so a later run with a
     higher ``--max-retries`` must not revive it against resources that no longer exist.
+    ``preserve_snapshot`` keeps Snapshots shared with another Release during cleanup.
     """
 
-    def __init__(self, db: WorkflowDatabase, skip_release: bool, *, request_ids: set[int] | None = None):
+    def __init__(
+        self,
+        db: WorkflowDatabase,
+        skip_release: bool,
+        *,
+        request_ids: set[int] | None = None,
+        preserve_snapshot: bool = False,
+    ):
         self.db = db
         self.skip_release = skip_release
+        self.preserve_snapshot = preserve_snapshot
         # None selects the whole database; an empty set selects no requests.
         self.request_ids = request_ids
 

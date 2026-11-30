@@ -15,13 +15,13 @@ limitations under the License.
 """
 
 import argparse
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from import_orchestrator.cli import make_parser
-from import_orchestrator.constants import DEFAULT_POLL_INTERVAL
-from import_orchestrator.ecosystems.python.commands.promote import (
+from import_orchestrator.cli import main, make_parser
+from import_orchestrator.commands.promote import (
     DEFAULT_TIMEOUT,
     EXIT_DEFERRED,
     EXIT_FAILED,
@@ -29,6 +29,7 @@ from import_orchestrator.ecosystems.python.commands.promote import (
     EXIT_TIMEOUT,
     promote,
 )
+from import_orchestrator.constants import DEFAULT_POLL_INTERVAL
 from import_orchestrator.engine.errors import QuotaDeferred, ReleaseError
 
 
@@ -53,6 +54,36 @@ class TestPromoteArgParsing:
         assert args.release_plan == "remediated-build-prod"
         assert args.command == "promote"
         assert args.ecosystem.name == "python"
+
+    @pytest.mark.parametrize(
+        "ecosystem,plan,namespace",
+        [
+            ("java", "java-validated", "lightwell-java-tenant"),
+            ("python-sdist", "python-sdist-mirror", "lightwell-python-tenant"),
+        ],
+    )
+    def test_lw_production_releases_the_staged_snapshot(self, ecosystem, plan, namespace, monkeypatch, capsys):
+        monkeypatch.setattr(
+            "sys.argv",
+            ["orchestrator", "--cluster", "kflux-lw-p01", ecosystem, "promote", "snap-1", "--release-plan", plan],
+        )
+        with patch("import_orchestrator.commands.promote.KubeClient") as client:
+            kube = client.return_value
+            kube.find_release_for_snapshot_and_plan.return_value = None
+            kube.get_snapshot_fingerprint.return_value = "fp"
+            kube.create_release.return_value = "prod-1"
+            kube.get_release_status.return_value = "True"
+            assert main() == EXIT_OK
+        assert client.call_args.args[0] == namespace
+        kube.find_release_for_snapshot_and_plan.assert_called_once_with("snap-1", plan)
+        assert kube.create_release.call_args.args[:2] == ("snap-1", plan)
+        kube.create_pipelinerun.assert_not_called()
+        assert json.loads(capsys.readouterr().out)["release_name"] == "prod-1"
+
+    @pytest.mark.parametrize("ecosystem", ["java", "python-sdist"])
+    def test_p0_keeps_existing_command_set(self, ecosystem):
+        with pytest.raises(SystemExit):
+            make_parser().parse_args([ecosystem, "promote", "snap", "--release-plan", "production"])
 
     def test_polling_defaults(self):
         parser = make_parser()
@@ -91,6 +122,7 @@ def _run(kube, **overrides) -> tuple[int, dict]:
     Every exit path emits a result payload, so a missing one is itself a failure.
     """
     args = argparse.Namespace(
+        cluster="stone-prod-p01",
         snapshot=overrides.get("snapshot", "remediated-build-xyz12"),
         release_plan=overrides.get("release_plan", "remediated-build-prod"),
         poll_interval=overrides.get("poll_interval", 0),
@@ -100,9 +132,9 @@ def _run(kube, **overrides) -> tuple[int, dict]:
     )
 
     with (
-        patch("import_orchestrator.ecosystems.python.commands.promote.KubeClient", return_value=kube),
-        patch("import_orchestrator.ecosystems.python.commands.promote.time.sleep"),
-        patch("import_orchestrator.ecosystems.python.commands.promote._emit_result") as mock_emit,
+        patch("import_orchestrator.commands.promote.KubeClient", return_value=kube),
+        patch("import_orchestrator.commands.promote.time.sleep"),
+        patch("import_orchestrator.commands.promote._emit_result") as mock_emit,
     ):
         rc = promote(args)
 

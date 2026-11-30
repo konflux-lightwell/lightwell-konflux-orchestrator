@@ -17,16 +17,14 @@ limitations under the License.
 from __future__ import annotations
 
 import argparse
-import os
 
 from import_orchestrator.commands.run import run_single
 from import_orchestrator.constants import DEFAULT_MAX_RETRIES, DEFAULT_POLL_INTERVAL
-from import_orchestrator.ecosystems.base import Ecosystem
-from import_orchestrator.ecosystems.python import config
 from import_orchestrator.ecosystems.python.commands.build_args import add_build_repo_args
+from import_orchestrator.ecosystems.python.ecosystem import PythonEcosystem
 
 
-def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> None:
+def register(subparsers: argparse._SubParsersAction, ecosystem: PythonEcosystem) -> None:
     """Register the 'run' subcommand with the given subparsers."""
     parser = subparsers.add_parser(
         "run",
@@ -45,21 +43,14 @@ def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> No
         "ref",
         help="Package reference to build, in the form package==version (e.g. ntplib==0.4.0)",
     )
-    parser.add_argument(
-        "--target",
-        choices=list(config.TARGET_CONFIGS),
-        default=os.environ.get("LIGHTWELL_PYTHON_TARGET", config.DEFAULT_TARGET),
-        help=f"Build target (default: {config.DEFAULT_TARGET}, or LIGHTWELL_PYTHON_TARGET env var)",
-    )
+    ecosystem.add_target_argument(parser)
     parser.add_argument(
         "--build-type",
         choices=("Backport", "Novel", "Validated", "Scratch"),
         default=None,
         help=(
             "Build type passed to the Pipeline (Backport, Novel, Validated, or Scratch). "
-            "When omitted, defaults to the target's pinned build type (Novel for NOVEL, "
-            "Scratch for SCRATCH), else Validated for VALIDATED/VALIDATED-STAGE targets and "
-            "Backport for all others."
+            "Defaults to the build type associated with the selected target."
         ),
     )
     parser.add_argument(

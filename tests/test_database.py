@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from import_orchestrator import database as database_module
-from import_orchestrator.database import WorkflowDatabase
+from import_orchestrator.database import ClusterDatabaseError, WorkflowDatabase, reset_cluster_db
 from import_orchestrator.models import AttemptPhase, ClusterResource, Phase, PhaseStatus
 from tests.helpers import require, require_id
 
@@ -530,3 +530,49 @@ class TestDerivedViews:
         _make_request(store)
         _make_request(store, artifact="quay.io/light-castle/java-secure@sha256:def")
         assert store.count_requests() == 2
+
+
+class TestClusterState:
+    def test_clusters_can_run_the_same_request_and_reset_independently(self, tmp_path):
+        path = tmp_path / "shared.db"
+        with WorkflowDatabase(path, "stone-prod-p01") as stone, WorkflowDatabase(path, "kflux-lw-p01") as lw:
+            first, inserted = _make_request(stone)
+            assert inserted
+            second, inserted = _make_request(lw)
+            assert inserted
+            assert first.id != second.id
+            assert _make_request(lw) == (second, False)
+            stone_id, lw_id = require_id(first), require_id(second)
+            attempt = require_id(stone.create_attempt(stone_id))
+            phase = stone.upsert_phase(attempt, Phase.INTAKE, PhaseStatus.RUNNING)
+            lw_attempt = require_id(lw.create_attempt(lw_id))
+            lw.upsert_phase(lw_attempt, Phase.INTAKE, PhaseStatus.SUCCESS)
+
+            assert lw.list_requests() == [second]
+            assert lw.get_request(stone_id) is None
+            assert lw.get_attempt(attempt) is None
+            assert lw.list_attempts(stone_id) == []
+            assert lw.latest_attempt(stone_id) is None
+            assert lw.attempt_count(stone_id) == 0
+            assert lw.get_phase(attempt, Phase.INTAKE) is None
+            assert lw.list_phases(attempt) == []
+            lw.mark_pruned(stone_id)
+            with pytest.raises(ValueError, match="Unknown request"):
+                lw.create_attempt(stone_id)
+            with pytest.raises(ValueError, match="Unknown attempt"):
+                lw.upsert_phase(attempt, Phase.INTAKE, PhaseStatus.SUCCESS)
+
+            assert reset_cluster_db(path, "kflux-lw-p01")
+            assert lw.count_requests() == 0
+            assert stone.list_requests() == [first]
+            assert stone.latest_phase_map(stone_id) == {Phase.INTAKE: phase}
+            with sqlite3.connect(path) as conn:
+                assert conn.execute("SELECT id FROM attempts").fetchall() == [(attempt,)]
+                assert conn.execute("SELECT attempt_id FROM attempt_phases").fetchall() == [(attempt,)]
+
+    def test_old_schema_requires_a_fresh_file(self, tmp_path):
+        path = tmp_path / "old.db"
+        with sqlite3.connect(path) as conn:
+            conn.execute("CREATE TABLE requests (id INTEGER PRIMARY KEY)")
+        with pytest.raises(ClusterDatabaseError, match="fresh database"), WorkflowDatabase(path):
+            pytest.fail("opened an incompatible workflow database")

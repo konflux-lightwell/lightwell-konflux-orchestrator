@@ -10,6 +10,8 @@ from typing import Any
 import requests
 import yaml
 
+from import_orchestrator.clients.oidc import LightwellOIDC, uses_lw_oidc
+
 
 @dataclass(frozen=True)
 class KubeAuth:
@@ -18,24 +20,44 @@ class KubeAuth:
     server: str
     token: str
     ca_cert: str | None
+    oidc: LightwellOIDC | None = None
 
 
-def _find_entry(items: Any, expected_name: str, item_type: str, path: Path) -> dict[str, Any]:
-    """Find a named entry in a kubeconfig list and return its inner dictionary."""
-    if not isinstance(items, list):
-        raise RuntimeError(f"No '{item_type}s' list found in kubeconfig '{path}'.")
-    entry = next(
-        (
-            item
-            for item in items
-            if isinstance(item, dict) and bool(item.get("name")) and item.get("name") == expected_name
-        ),
-        None,
-    )
-    payload = entry.get(item_type) if entry else None
-    if not isinstance(payload, dict):
-        raise RuntimeError(f"{item_type.capitalize()} '{expected_name}' not found in kubeconfig '{path}'.")
-    return payload
+def _entries(config: dict, kind: str, path: Path) -> dict[str, dict[str, Any]]:
+    """Index kubeconfig entries by their names."""
+    entries = config.get(f"{kind}s")
+    if not isinstance(entries, list):
+        raise RuntimeError(f"No '{kind}s' list found in kubeconfig '{path}'.")
+    return {
+        entry["name"]: entry[kind]
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and isinstance(entry.get(kind), dict)
+    }
+
+
+def _select_context(config: dict, cluster_api: str, path: Path) -> tuple[str, dict, dict]:
+    """Prefer a matching current context, otherwise require a unique match."""
+    clusters = _entries(config, "cluster", path)
+    contexts = _entries(config, "context", path)
+    matching = {}
+    for name, context in contexts.items():
+        cluster_name = context.get("cluster")
+        if not isinstance(cluster_name, str):
+            continue
+        cluster = clusters.get(cluster_name, {})
+        server = cluster.get("server")
+        if isinstance(server, str) and server.rstrip("/") == cluster_api.rstrip("/"):
+            matching[name] = (name, context, cluster)
+
+    current = config.get("current-context")
+    if isinstance(current, str) and current in matching:
+        return matching[current]
+    if len(matching) == 1:
+        return next(iter(matching.values()))
+    if matching:
+        names = ", ".join(matching)
+        raise RuntimeError(f"Multiple kubeconfig contexts match {cluster_api} in '{path}'. Select one of {names}.")
+    raise RuntimeError(f"No kubeconfig context matches {cluster_api} in '{path}'. Configure one or set $KONFLUX_TOKEN.")
 
 
 def resolve_auth(cluster_api: str) -> KubeAuth:
@@ -43,7 +65,7 @@ def resolve_auth(cluster_api: str) -> KubeAuth:
 
     Priority:
       1. KONFLUX_TOKEN env var + cluster_api arg  (CI mode)
-      2. KUBECONFIG / ~/.kube/config              (local dev, OAuth token only)
+      2. KUBECONFIG / ~/.kube/config              (local dev, static token or LW OIDC)
     """
     if token := os.getenv("KONFLUX_TOKEN"):
         return KubeAuth(server=cluster_api, token=token, ca_cert=None)
@@ -52,7 +74,7 @@ def resolve_auth(cluster_api: str) -> KubeAuth:
     kubeconfig_path = Path(raw_path).expanduser()
     if not kubeconfig_path.is_file():
         raise RuntimeError(
-            f"Kubeconfig file not found at '{kubeconfig_path}'. Please run 'oc login' or set $KONFLUX_TOKEN."
+            f"Kubeconfig file not found at '{kubeconfig_path}'. Configure this cluster or set $KONFLUX_TOKEN."
         )
 
     try:
@@ -66,35 +88,32 @@ def resolve_auth(cluster_api: str) -> KubeAuth:
     if not isinstance(config, dict):
         raise RuntimeError(f"Kubeconfig at '{kubeconfig_path}' is empty or invalid.")
 
-    ctx_name = config.get("current-context")
-    if not ctx_name or not isinstance(ctx_name, str):
-        raise RuntimeError(
-            f"No 'current-context' set in kubeconfig '{kubeconfig_path}'. Please run 'oc login' or select a context."
-        )
-
-    ctx = _find_entry(config.get("contexts"), ctx_name, "context", kubeconfig_path)
-
-    cluster_name = ctx.get("cluster")
-    if not cluster_name or not isinstance(cluster_name, str):
-        raise RuntimeError(f"Context '{ctx_name}' in '{kubeconfig_path}' does not specify a 'cluster'.")
-
-    cluster = _find_entry(config.get("clusters"), cluster_name, "cluster", kubeconfig_path)
-
-    server = cluster.get("server")
-    if not server or not isinstance(server, str):
-        raise RuntimeError(f"Cluster '{cluster_name}' in '{kubeconfig_path}' has no 'server' URL.")
-
+    ctx_name, ctx, cluster = _select_context(config, cluster_api, kubeconfig_path)
     user_name = ctx.get("user")
     if not user_name or not isinstance(user_name, str):
         raise RuntimeError(f"Context '{ctx_name}' in '{kubeconfig_path}' does not specify a 'user'.")
 
-    user = _find_entry(config.get("users"), user_name, "user", kubeconfig_path)
+    users = _entries(config, "user", kubeconfig_path)
+    if user_name not in users:
+        raise RuntimeError(f"User '{user_name}' not found in kubeconfig '{kubeconfig_path}'.")
+    user = users[user_name]
 
     token = user.get("token", "")
-    if not token or not isinstance(token, str):
+    oidc = None
+    if not token and uses_lw_oidc(cluster_api, user.get("exec")):
+        oidc = LightwellOIDC()
+        token = ""
+    elif not token or not isinstance(token, str):
+        if not token and "exec" in user:
+            raise RuntimeError(
+                f"Kubeconfig user '{user_name}' has an unsupported 'exec' configuration in '{kubeconfig_path}'. "
+                "For the Lightwell proxy, use the standard 'kubectl oidc-login get-token' command with the "
+                "downloaded arguments and no custom environment variables, or set $KONFLUX_TOKEN "
+                "for the selected cluster."
+            )
         raise RuntimeError(
             f"Kubeconfig user '{user_name}' has no 'token' field in '{kubeconfig_path}'. "
-            "Only OAuth token auth is supported (run 'oc login' first) or set $KONFLUX_TOKEN."
+            "Use the standard Lightwell OIDC login configuration or set $KONFLUX_TOKEN for the selected cluster."
         )
 
     ca_cert = cluster.get("certificate-authority")
@@ -104,9 +123,10 @@ def resolve_auth(cluster_api: str) -> KubeAuth:
             ca_cert = str((kubeconfig_path.parent / ca_path).resolve())
 
     return KubeAuth(
-        server=server,
+        server=cluster_api.rstrip("/"),
         token=token,
         ca_cert=ca_cert,
+        oidc=oidc,
     )
 
 
@@ -119,7 +139,10 @@ class KubeAPI:
         self._auth = auth
         self._timeout = timeout
         self._session = requests.Session()
-        self._session.headers["Authorization"] = f"Bearer {auth.token}"
+        if auth.oidc is not None:
+            self._session.auth = auth.oidc
+        else:
+            self._session.headers["Authorization"] = f"Bearer {auth.token}"
         self._session.headers["Accept"] = "application/json"
         if auth.ca_cert:
             self._session.verify = auth.ca_cert

@@ -107,18 +107,22 @@ def _pipeline_file(tmp_path, monkeypatch):
     monkeypatch.setenv("TEKTON_PIPELINE_DIR", str(tmp_path / "tekton"))
 
 
-def test_build_pipelinerun_scratch_target_labels(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("cluster", "application"),
+    [("stone-prod-p01", "scratch-build"), ("kflux-lw-p01", "python-scratch-build")],
+)
+def test_build_pipelinerun_scratch_target_resources(monkeypatch, tmp_path, cluster, application):
     _pipeline_file(tmp_path, monkeypatch)
-    manifest = PythonEcosystem().build_pipelinerun("foolib==0.4.0", argparse.Namespace(target="SCRATCH"))
+    monkeypatch.setenv("BUILD_CONFIGS_REPO_URL", "https://example.test/build-configs.git")
+    manifest = PythonEcosystem(cluster).build_pipelinerun("foolib==0.4.0", argparse.Namespace(target="SCRATCH"))
     labels = manifest["metadata"]["labels"]
-    assert labels["appstudio.openshift.io/application"] == "scratch-build"
-    assert labels["appstudio.openshift.io/component"] == "scratch-build"
-
-
-def test_build_pipelinerun_scratch_service_account(monkeypatch, tmp_path):
-    _pipeline_file(tmp_path, monkeypatch)
-    manifest = PythonEcosystem().build_pipelinerun("foolib==0.4.0", argparse.Namespace(target="SCRATCH"))
-    assert manifest["spec"]["taskRunTemplate"]["serviceAccountName"] == "build-pipeline-scratch-build"
+    assert labels["appstudio.openshift.io/application"] == application
+    assert labels["appstudio.openshift.io/component"] == application
+    assert manifest["spec"]["taskRunTemplate"]["serviceAccountName"] == f"build-pipeline-{application}"
+    params = {p["name"]: p["value"] for p in manifest["spec"]["params"]}
+    assert params["IMAGE"].startswith(
+        f"quay.io/redhat-user-workloads/lightwell-python-tenant/{application}/{application}:"
+    )
 
 
 def test_build_pipelinerun_remediated_service_account(monkeypatch, tmp_path):
@@ -182,9 +186,10 @@ def test_novel_cli_target_uses_p0_build_resources(monkeypatch, tmp_path, command
     assert args.ecosystem.target_skip_release("NOVEL") is False
 
 
-def test_build_pipelinerun_scratch_target_defaults_build_type(monkeypatch, tmp_path):
+@pytest.mark.parametrize("cluster", ["stone-prod-p01", "kflux-lw-p01"])
+def test_build_pipelinerun_scratch_target_defaults_build_type(monkeypatch, tmp_path, cluster):
     _pipeline_file(tmp_path, monkeypatch)
-    manifest = PythonEcosystem().build_pipelinerun("foolib==0.4.0", argparse.Namespace(target="SCRATCH"))
+    manifest = PythonEcosystem(cluster).build_pipelinerun("foolib==0.4.0", argparse.Namespace(target="SCRATCH"))
     params = {p["name"]: p["value"] for p in manifest["spec"]["params"]}
     assert params["BUILD_TYPE"] == "Scratch"
 
@@ -207,6 +212,7 @@ class TestTargetSkipRelease:
 
     def test_scratch_skips_release(self):
         assert PythonEcosystem().target_skip_release("SCRATCH") is True
+        assert PythonEcosystem().target_skip_release("SCRATCH", "custom-plan") is False
 
     def test_unknown_target_defaults_to_not_skipping(self):
         assert PythonEcosystem().target_skip_release("UNKNOWN") is False
@@ -245,7 +251,7 @@ def test_real_pipeline_preserves_service_account_auth_for_each_target(monkeypatc
     required = {workspace["name"] for workspace in spec["pipelineSpec"]["workspaces"]}
     assert bindings.keys() == required
     assert set(bindings) == {"git-auth"}
-    assert spec["taskRunTemplate"]["serviceAccountName"] == config.TARGET_CONFIGS[target]["service_account"]
+    assert spec["taskRunTemplate"]["serviceAccountName"] == config.STONE_PROD_P01.targets[target].service_account
 
     supplied = {param["name"] for param in spec["params"]}
     required_params = {param["name"] for param in spec["pipelineSpec"]["params"] if "default" not in param}

@@ -17,16 +17,14 @@ limitations under the License.
 from __future__ import annotations
 
 import argparse
-import os
 
 from import_orchestrator.commands.orchestrate import add_common_orchestrate_args, run_orchestrate
-from import_orchestrator.ecosystems.base import Ecosystem
-from import_orchestrator.ecosystems.java import config
+from import_orchestrator.ecosystems.java.ecosystem import JavaEcosystem
 
 _EMPTY_DB_WARNING = "No OCI references in database. Run 'import-orchestrator fetch' first."
 
 
-def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> None:
+def register(subparsers: argparse._SubParsersAction, ecosystem: JavaEcosystem) -> None:
     """Register the 'orchestrate' subcommand with the given subparsers."""
     parser = subparsers.add_parser(
         "orchestrate",
@@ -36,12 +34,7 @@ def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> No
 
     add_common_orchestrate_args(parser)
 
-    parser.add_argument(
-        "--artifact-type",
-        choices=list(config.ARTIFACT_CONFIGS),
-        default=os.environ.get("LIGHTWELL_ARTIFACT_TYPE", "STAGE"),
-        help="Artifact type (default: STAGE, or LIGHTWELL_ARTIFACT_TYPE env var)",
-    )
+    ecosystem.add_target_argument(parser)
 
     parser.set_defaults(func=run, ecosystem=ecosystem)
 

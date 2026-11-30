@@ -176,7 +176,7 @@ def test_import_then_orchestrate_reconciles_identity(first_options, second_optio
             assert db.attempt_count(request.id) == expected_attempts
         if first_options:
             assert all(db.attempt_count(request.id) == 0 for request in requests[: len(refs)])
-            assert all(request.target == config.DEFAULT_TARGET for request in requests[: len(refs)])
+            assert all(request.target == config.STONE_PROD_P01.default_target for request in requests[: len(refs)])
 
 
 def test_print_resources_uses_reconciled_requests(tmp_path):

@@ -21,29 +21,25 @@ import argparse
 from import_orchestrator.ecosystems.base import build_request_identity
 from import_orchestrator.ecosystems.python import config
 from import_orchestrator.ecosystems.python.pipelinerun import build_pipelinerun_manifest, parse_ref, resolve_repo_url
+from import_orchestrator.ecosystems.targets import TargetedEcosystem
 from import_orchestrator.engine.pipeline_loader import apply_pipeline_overrides, load_pipeline
 
 
-class PythonEcosystem:
+class PythonEcosystem(TargetedEcosystem[config.PythonTarget]):
     """Python ecosystem: Python wheel builds via the python-build pipeline."""
 
     name = "python"
     default_db_path = config.PYTHON_DEFAULT_DB_PATH
     pipelinerun_prefix = config.PIPELINERUN_PREFIX
-    namespace = config.NAMESPACE
+    clusters = config.CLUSTERS
+    target_env = "LIGHTWELL_PYTHON_TARGET"
 
     def build_pipelinerun(self, ref: str, args: argparse.Namespace) -> dict:
         package, version = parse_ref(ref)
-        target = getattr(args, "target", config.DEFAULT_TARGET)
+        target = getattr(args, "target", self.default_target)
         builds_tag = getattr(args, "builds_tag", None)
-        cfg = config.TARGET_CONFIGS[target]
-        # Default build_type from the target config when it pins one (e.g. SCRATCH),
-        # else Validated targets ship upstream versions and everything else defaults
-        # to a Backport remediated build. An explicit --build-type always wins.
-        default_build_type = cfg.get("build_type") or (
-            "Validated" if target in ("VALIDATED", "VALIDATED-STAGE") else "Backport"
-        )
-        build_type = getattr(args, "build_type", None) or default_build_type
+        cfg = self.targets[target]
+        build_type = getattr(args, "build_type", None) or cfg.build_type
         pipeline_path = config.pipeline_definition_path()
         pipeline_spec = load_pipeline(pipeline_path)
         manifest = build_pipelinerun_manifest(
@@ -51,13 +47,13 @@ class PythonEcosystem:
             version=version,
             pipeline_spec=pipeline_spec,
             namespace=self.namespace,
-            application=cfg["app"],
-            component=cfg["component"],
-            service_account=cfg["service_account"],
+            application=cfg.application,
+            component=cfg.component,
+            service_account=cfg.service_account,
             prefix=self.pipelinerun_prefix,
             repo_base=getattr(args, "lightwell_builds_repo_base", config.LIGHTWELL_BUILDS_REPO_BASE),
             repo_url=getattr(args, "lightwell_builds_repo_url", None),
-            image_repo_base=config.IMAGE_REPO_BASE,
+            image_repo_base=self.image_repo_base,
             git_auth_secret=config.GIT_AUTH_SECRET,
             builds_tag=builds_tag,
             build_type=build_type,
@@ -68,15 +64,15 @@ class PythonEcosystem:
 
     def request_identity(self, ref: str, args: argparse.Namespace) -> dict[str, str]:
         package, _ = parse_ref(ref)
-        target = getattr(args, "target", config.DEFAULT_TARGET)
-        cfg = config.TARGET_CONFIGS[target]
+        target = getattr(args, "target", self.default_target)
+        cfg = self.targets[target]
         return build_request_identity(
             namespace=self.namespace,
-            application=cfg["app"],
-            component=cfg["component"],
+            application=cfg.application,
+            component=cfg.component,
             pipeline=self.pipelinerun_prefix,
-            release_plan=getattr(args, "release_plan", "") or "",
-            target=target,
+            release_plan=getattr(args, "release_plan", None) or cfg.release_plan,
+            target=cfg.canonical_name or target,
             artifact=ref,
             source_repo=resolve_repo_url(
                 package,
@@ -85,12 +81,9 @@ class PythonEcosystem:
             ),
         )
 
-    def target_skip_release(self, target: str) -> bool:
-        return config.TARGET_CONFIGS.get(target, {}).get("skip_release", False)
-
     def register_cli(self, subparsers: argparse._SubParsersAction) -> None:
-        from import_orchestrator.commands import import_file
-        from import_orchestrator.ecosystems.python.commands import orchestrate, promote, run, trigger
+        from import_orchestrator.commands import import_file, promote
+        from import_orchestrator.ecosystems.python.commands import orchestrate, run, trigger
 
         eco_parser = subparsers.add_parser("python", help="Python CVE-remediated wheel builds")
         eco_sub = eco_parser.add_subparsers(dest="command")

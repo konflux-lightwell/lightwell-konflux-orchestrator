@@ -17,11 +17,14 @@ limitations under the License.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from import_orchestrator.ecosystems.base import Ecosystem
 from import_orchestrator.ecosystems.javascript import config
+from import_orchestrator.ecosystems.javascript.commands.build_args import check_build_args
 from import_orchestrator.ecosystems.javascript.ecosystem import JavaScriptEcosystem
 from import_orchestrator.engine.errors import TriggerError
 
@@ -147,7 +150,7 @@ def test_build_pipelinerun_rejects_malformed_ref(tmp_path, monkeypatch):
 
 
 def test_validated_does_not_skip_release():
-    """Release targets wait on Release; scratch targets skip it."""
+    """Production and staging targets wait for a Release."""
     assert JavaScriptEcosystem().target_skip_release("VALIDATED") is False
     assert JavaScriptEcosystem().target_skip_release("VALIDATED_STAGE") is False
     assert JavaScriptEcosystem().target_skip_release("REMEDIATED_STAGE") is False
@@ -287,3 +290,38 @@ def test_request_identity_validated_stage_target():
     assert identity["application"] == "javascript-validated-stage"
     assert identity["component"] == "javascript-validated-stage-build"
     assert identity["target"] == "VALIDATED_STAGE"
+
+
+def test_cluster_drives_parser_validation_and_manifest(monkeypatch, tmp_path):
+    target = replace(
+        config.STONE_PROD_P01.targets["SCRATCH"],
+        pipeline_subpath=Path("special.yaml"),
+        pipelinerun_prefix="alternate-",
+    )
+    cluster = replace(
+        config.STONE_PROD_P01,
+        namespace="other-tenant",
+        default_target="CUSTOM",
+        image_repo_base="example.org/other",
+        targets={"CUSTOM": target},
+    )
+    monkeypatch.setitem(JavaScriptEcosystem.clusters, "other", cluster)
+    monkeypatch.delenv("LIGHTWELL_JAVASCRIPT_TARGET", raising=False)
+    monkeypatch.setenv("TEKTON_PIPELINE_DIR", str(tmp_path))
+    (tmp_path / "special.yaml").write_text("spec: {tasks: []}")
+
+    eco = JavaScriptEcosystem("other")
+    assert eco.pipelinerun_prefix == "alternate-"
+    parser = argparse.ArgumentParser()
+    eco.register_cli(parser.add_subparsers())
+    args = parser.parse_args(["javascript", "trigger", "demo==1.0", "--publish-version-suffix", "test"])
+    assert args.target == "CUSTOM"
+    assert check_build_args(args)
+    manifest = eco.build_pipelinerun(args.ref, args)
+    assert manifest["metadata"]["namespace"] == "other-tenant"
+    assert manifest["metadata"]["generateName"] == "alternate-"
+    params = {p["name"]: p["value"] for p in manifest["spec"]["params"]}
+    assert params["output-image"].startswith("example.org/other/")
+    assert params["lightwell-publish-version-override"] == "1.0-test"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["javascript", "trigger", "demo==1.0", "--target", "VALIDATED"])

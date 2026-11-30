@@ -17,17 +17,15 @@ limitations under the License.
 from __future__ import annotations
 
 import argparse
-import os
 
 from import_orchestrator.commands.orchestrate import add_common_orchestrate_args, run_orchestrate
-from import_orchestrator.ecosystems.base import Ecosystem
-from import_orchestrator.ecosystems.python import config
 from import_orchestrator.ecosystems.python.commands.build_args import add_build_repo_args
+from import_orchestrator.ecosystems.python.ecosystem import PythonEcosystem
 
 _EMPTY_DB_WARNING = "No package references in database. Run 'import-orchestrator python import-file' first."
 
 
-def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> None:
+def register(subparsers: argparse._SubParsersAction, ecosystem: PythonEcosystem) -> None:
     """Register the 'orchestrate' subcommand with the given subparsers."""
     parser = subparsers.add_parser(
         "orchestrate",
@@ -38,12 +36,7 @@ def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> No
     add_common_orchestrate_args(parser)
     add_build_repo_args(parser)
 
-    parser.add_argument(
-        "--target",
-        choices=list(config.TARGET_CONFIGS),
-        default=os.environ.get("LIGHTWELL_PYTHON_TARGET", config.DEFAULT_TARGET),
-        help=f"Build target (default: {config.DEFAULT_TARGET}, or LIGHTWELL_PYTHON_TARGET env var)",
-    )
+    ecosystem.add_target_argument(parser)
 
     parser.set_defaults(func=run, ecosystem=ecosystem)
 

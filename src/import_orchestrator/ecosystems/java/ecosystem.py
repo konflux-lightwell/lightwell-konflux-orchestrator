@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 
-from import_orchestrator.constants import NAMESPACE
 from import_orchestrator.ecosystems.base import build_request_identity
 from import_orchestrator.ecosystems.java import config
 from import_orchestrator.ecosystems.java.pipelinerun import (
@@ -26,24 +25,27 @@ from import_orchestrator.ecosystems.java.pipelinerun import (
     digest_pin_image,
     extract_tag_from_image,
 )
+from import_orchestrator.ecosystems.targets import Target, TargetedEcosystem
 from import_orchestrator.engine.pipeline_loader import apply_pipeline_overrides, load_pipeline
 
 
-class JavaEcosystem:
+class JavaEcosystem(TargetedEcosystem[Target]):
     """Java (PNC) ecosystem: OCI image imports via the pnc-import pipeline."""
 
     name = "java"
     default_db_path = config.JAVA_DEFAULT_DB_PATH
     pipelinerun_prefix = config.PIPELINERUN_PREFIX
-    namespace = NAMESPACE
+    clusters = config.CLUSTERS
+    target_env = "LIGHTWELL_ARTIFACT_TYPE"
+    target_option = "--artifact-type"
 
     def build_pipelinerun(self, ref: str, args: argparse.Namespace) -> dict:
-        artifact_type = getattr(args, "artifact_type", "STAGE")
-        cfg = config.ARTIFACT_CONFIGS[artifact_type]
+        artifact_type = getattr(args, "artifact_type", self.default_target)
+        cfg = self.targets[artifact_type]
 
         source_image = digest_pin_image(ref)
         tag = getattr(args, "tag", None) or extract_tag_from_image(source_image)
-        dest_image = f"{cfg['dest_repo']}:{tag}"
+        dest_image = f"{self.image_repo_base}/{cfg.application}/{cfg.component}:{tag}"
 
         pipeline_path = config.pipeline_definition_path()
         pipeline_spec = load_pipeline(pipeline_path)
@@ -51,8 +53,9 @@ class JavaEcosystem:
             source_image=source_image,
             dest_image=dest_image,
             pipeline_spec=pipeline_spec,
-            app=cfg["app"],
-            service_account=cfg["service_account"],
+            app=cfg.application,
+            component=cfg.component,
+            service_account=cfg.service_account,
             prefix=self.pipelinerun_prefix,
             verification_secret=config.VERIFICATION_PUBLIC_KEY_SECRET,
             namespace=self.namespace,
@@ -60,20 +63,20 @@ class JavaEcosystem:
         return apply_pipeline_overrides(manifest, pipeline_path)
 
     def request_identity(self, ref: str, args: argparse.Namespace) -> dict[str, str]:
-        artifact_type = getattr(args, "artifact_type", "STAGE")
-        cfg = config.ARTIFACT_CONFIGS[artifact_type]
+        artifact_type = getattr(args, "artifact_type", self.default_target)
+        cfg = self.targets[artifact_type]
         return build_request_identity(
             namespace=self.namespace,
-            application=cfg["app"],
-            component=cfg["app"],
+            application=cfg.application,
+            component=cfg.component,
             pipeline=self.pipelinerun_prefix,
-            release_plan=getattr(args, "release_plan", "") or "",
-            target=artifact_type.lower(),
+            release_plan=getattr(args, "release_plan", None) or cfg.release_plan,
+            target=(cfg.canonical_name or artifact_type).lower(),
             artifact=ref,
         )
 
     def register_cli(self, subparsers: argparse._SubParsersAction) -> None:
-        from import_orchestrator.commands import import_file
+        from import_orchestrator.commands import import_file, promote
         from import_orchestrator.ecosystems.java.commands import (
             import_manifest,
             orchestrate,
@@ -86,6 +89,8 @@ class JavaEcosystem:
         import_file.register(eco_sub, self)
         import_manifest.register(eco_sub, self)
         orchestrate.register(eco_sub, self)
+        if self.cluster == "kflux-lw-p01":
+            promote.register(eco_sub, self)
         run.register(eco_sub, self)
         trigger.register(eco_sub, self)
         eco_parser.set_defaults(_ecosystem_parser=eco_parser)

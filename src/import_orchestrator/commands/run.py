@@ -24,9 +24,9 @@ import tempfile
 from pathlib import Path
 
 from import_orchestrator.clients import KubeClient
-from import_orchestrator.constants import CLUSTER_API, KUBEARCHIVE_API
+from import_orchestrator.clusters import cluster_endpoints
 from import_orchestrator.database import WorkflowDatabase, warn_if_legacy_database
-from import_orchestrator.ecosystems.base import resolve_pipelinerun_prefix
+from import_orchestrator.ecosystems.base import resolve_pipelinerun_prefix, skip_release_for_run
 from import_orchestrator.engine import (
     ImportOrchestrator,
     ImportTrigger,
@@ -131,19 +131,19 @@ def run_single(args: argparse.Namespace, ref: str) -> int:
     """
     db_path, cleanup_dir = _resolve_db(args)
     try:
-        with WorkflowDatabase(db_path) as db:
+        with WorkflowDatabase(db_path, args.cluster) as db:
             warn_if_legacy_database(db)
 
             eco = args.ecosystem
-            target = getattr(args, "target", None)
-            skip_release = target is not None and getattr(eco, "target_skip_release", lambda t: False)(target)
+            skip_release = skip_release_for_run(eco, args)
 
             identity = eco.request_identity(ref, args)
             Ingest(db, build_identity=lambda r: identity).from_lines([ref])
             request, _ = db.get_or_create_request(**identity)
 
-            kube = KubeClient(eco.namespace, CLUSTER_API, KUBEARCHIVE_API)
-            view = RequestView(db, skip_release)
+            cluster = cluster_endpoints(args.cluster)
+            kube = KubeClient(eco.namespace, cluster.api, cluster.archive_api, ui_ns_base=cluster.ui_ns_base)
+            view = RequestView(db, skip_release, preserve_snapshot=getattr(args, "preserve_snapshot", False))
 
             trigger = ImportTrigger(
                 view=view,

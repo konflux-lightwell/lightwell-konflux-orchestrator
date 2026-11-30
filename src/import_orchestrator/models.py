@@ -147,7 +147,7 @@ class Request:
     """An intent to release a single artifact for a specific target.
 
     The combination of (namespace, application, component, pipeline,
-    release_plan, target, artifact, source_repo) is the request's fingerprint and is unique:
+    release_plan, target, artifact, source_repo) is the request's fingerprint and is unique within its cluster:
     re-importing the same artifact for the same target returns the existing
     Request rather than creating a duplicate.
     """

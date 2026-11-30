@@ -19,11 +19,11 @@ from __future__ import annotations
 import argparse
 
 from import_orchestrator.commands.trigger import run_trigger
-from import_orchestrator.ecosystems.base import Ecosystem
 from import_orchestrator.ecosystems.javascript.commands.build_args import add_build_args, check_build_args
+from import_orchestrator.ecosystems.javascript.ecosystem import JavaScriptEcosystem
 
 
-def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> None:
+def register(subparsers: argparse._SubParsersAction, ecosystem: JavaScriptEcosystem) -> None:
     """Register the 'trigger' subcommand with the given subparsers."""
     parser = subparsers.add_parser(
         "trigger",
@@ -37,7 +37,7 @@ def register(subparsers: argparse._SubParsersAction, ecosystem: Ecosystem) -> No
         "ref",
         help="Package reference to build, in the form package==version (e.g. bluebird==3.7.2)",
     )
-    add_build_args(parser)
+    add_build_args(parser, ecosystem)
     parser.set_defaults(func=run, ecosystem=ecosystem)
 
 

@@ -15,10 +15,9 @@ limitations under the License.
 """
 
 from import_orchestrator.ecosystems.java.config import (
-    ARTIFACT_CONFIGS,
     JAVA_DEFAULT_DB_PATH,
     PIPELINERUN_PREFIX,
-    RELEASE_PLAN,
+    STONE_PROD_P01,
     VERIFICATION_PUBLIC_KEY_SECRET,
     pipeline_definition_path,
 )
@@ -32,22 +31,19 @@ def test_pipelinerun_prefix():
     assert PIPELINERUN_PREFIX == "pnc-import-"
 
 
-def test_release_plan():
-    assert RELEASE_PLAN == "pnc-import-java-pulp-validated-prod"
-
-
 def test_verification_public_key_secret():
     assert VERIFICATION_PUBLIC_KEY_SECRET == "verification-public-key"
 
 
 def test_artifact_configs_has_required_keys():
-    assert set(ARTIFACT_CONFIGS.keys()) == {"VALIDATED", "REMEDIATED", "NOVEL", "STAGE"}
+    assert set(STONE_PROD_P01.targets.keys()) == {"VALIDATED", "REMEDIATED", "NOVEL", "STAGE"}
 
 
 def test_artifact_configs_entries_have_required_fields():
-    required = {"app", "service_account", "dest_repo"}
-    for artifact_type, config in ARTIFACT_CONFIGS.items():
-        assert required <= set(config.keys()), f"{artifact_type} is missing fields"
+    assert STONE_PROD_P01.image_repo_base == "quay.io/redhat-user-workloads/lightwell-poc-tenant"
+    for target in STONE_PROD_P01.targets.values():
+        assert target.application == target.component
+        assert target.service_account == f"build-pipeline-{target.component}"
 
 
 def test_pipeline_definition_path_default():

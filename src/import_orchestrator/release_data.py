@@ -28,7 +28,7 @@ from import_orchestrator.clients import GitError
 from import_orchestrator.constants import RELEASE_DATA_DEFAULT_PATH, RELEASE_DATA_REPO_URL
 
 # GitOps trees within konflux-release-data, scoped to the production cluster this
-# tool targets (matches constants.CLUSTER_API, api.stone-prod-p01.wcfb.p1). The
+# tool targets (matches clusters.STONE_PROD_P01.api, api.stone-prod-p01.wcfb.p1). The
 # tenant tree holds ReleasePlans; the managed tree holds ReleasePlanAdmissions.
 # Scoping to the cluster's own subtree keeps the scan to a few hundred files
 # instead of the ~100k across the whole repo, and excludes other clusters and

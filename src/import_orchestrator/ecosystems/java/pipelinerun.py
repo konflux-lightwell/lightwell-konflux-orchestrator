@@ -19,8 +19,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from import_orchestrator.constants import NAMESPACE
 from import_orchestrator.ecosystems.base import DEFAULT_PIPELINERUN_ANNOTATIONS
+from import_orchestrator.ecosystems.java.config import STONE_PROD_P01
 from import_orchestrator.engine.errors import TriggerError
 from import_orchestrator.engine.pipeline_loader import load_pipeline
 
@@ -58,7 +58,8 @@ def build_pipelinerun_manifest(
     service_account: str,
     prefix: str,
     verification_secret: str,
-    namespace: str = NAMESPACE,
+    namespace: str = STONE_PROD_P01.namespace,
+    component: str | None = None,
 ) -> dict[str, Any]:
     return {
         "apiVersion": "tekton.dev/v1",
@@ -69,7 +70,7 @@ def build_pipelinerun_manifest(
             "annotations": DEFAULT_PIPELINERUN_ANNOTATIONS,
             "labels": {
                 "appstudio.openshift.io/application": app,
-                "appstudio.openshift.io/component": app,
+                "appstudio.openshift.io/component": component or app,
                 "pipelines.appstudio.openshift.io/type": "build",
             },
         },

@@ -22,21 +22,23 @@ from import_orchestrator.ecosystems.base import build_request_identity
 from import_orchestrator.ecosystems.python_sdist import config
 from import_orchestrator.ecosystems.python_sdist.canonical_source import resolve_canonical_source
 from import_orchestrator.ecosystems.python_sdist.pipelinerun import build_pipelinerun_manifest, parse_ref
+from import_orchestrator.ecosystems.targets import Target, TargetedEcosystem
 from import_orchestrator.engine.pipeline_loader import load_pipeline
 
 
-class PythonSdistEcosystem:
+class PythonSdistEcosystem(TargetedEcosystem[Target]):
     """Python sdist ecosystem: Ingests upstream source distributions via python-sdist-ingest."""
 
     name = "python-sdist"
     default_db_path = config.PYTHON_SDIST_DEFAULT_DB_PATH
     pipelinerun_prefix = config.PIPELINERUN_PREFIX
-    namespace = config.NAMESPACE
+    clusters = config.CLUSTERS
+    target_env = "LIGHTWELL_PYTHON_SDIST_TARGET"
 
     def build_pipelinerun(self, ref: str, args: argparse.Namespace) -> dict:
         package, version = parse_ref(ref)
-        target = getattr(args, "target", config.DEFAULT_TARGET)
-        cfg = config.TARGET_CONFIGS[target]
+        target = getattr(args, "target", self.default_target)
+        cfg = self.targets[target]
         pipeline_git_url, pipeline_revision = config.pipeline_source_identity()
         source = resolve_canonical_source(package, version)
 
@@ -44,11 +46,11 @@ class PythonSdistEcosystem:
             "package": package,
             "version": version,
             "namespace": self.namespace,
-            "application": cfg["app"],
-            "component": cfg["component"],
-            "service_account": cfg["service_account"],
+            "application": cfg.application,
+            "component": cfg.component,
+            "service_account": cfg.service_account,
             "prefix": self.pipelinerun_prefix,
-            "image_repo_base": config.IMAGE_REPO_BASE,
+            "image_repo_base": self.image_repo_base,
             "pipeline_git_url": pipeline_git_url,
             "pipeline_revision": pipeline_revision,
         }
@@ -72,29 +74,28 @@ class PythonSdistEcosystem:
         )
 
     def request_identity(self, ref: str, args: argparse.Namespace) -> dict[str, str]:
-        target = getattr(args, "target", config.DEFAULT_TARGET)
-        cfg = config.TARGET_CONFIGS[target]
+        target = getattr(args, "target", self.default_target)
+        cfg = self.targets[target]
         return build_request_identity(
             namespace=self.namespace,
-            application=cfg["app"],
-            component=cfg["component"],
+            application=cfg.application,
+            component=cfg.component,
             pipeline=self.pipelinerun_prefix,
-            release_plan=getattr(args, "release_plan", "") or "",
-            target=target,
+            release_plan=getattr(args, "release_plan", None) or cfg.release_plan,
+            target=cfg.canonical_name or target,
             artifact=ref,
         )
 
-    def target_skip_release(self, target: str) -> bool:
-        return config.TARGET_CONFIGS.get(target, {}).get("skip_release", False)
-
     def register_cli(self, subparsers: argparse._SubParsersAction) -> None:
-        from import_orchestrator.commands import import_file
+        from import_orchestrator.commands import import_file, promote
         from import_orchestrator.ecosystems.python_sdist.commands import orchestrate, run, trigger
 
         eco_parser = subparsers.add_parser("python-sdist", help="Python source distribution ingestion (Phase 1)")
         eco_sub = eco_parser.add_subparsers(dest="command")
         import_file.register(eco_sub, self)
         orchestrate.register(eco_sub, self)
+        if self.cluster == "kflux-lw-p01":
+            promote.register(eco_sub, self)
         run.register(eco_sub, self)
         trigger.register(eco_sub, self)
         eco_parser.set_defaults(_ecosystem_parser=eco_parser)
