@@ -147,9 +147,15 @@ class Request:
     """An intent to release a single artifact for a specific target.
 
     The combination of (namespace, application, component, pipeline,
-    release_plan, target, artifact, source_repo) is the request's fingerprint and is unique:
-    re-importing the same artifact for the same target returns the existing
-    Request rather than creating a duplicate.
+    release_plan, target, artifact, source_repo, builds_tag) is unique:
+    re-importing the same artifact for the same target and source revision
+    returns the existing Request rather than creating a duplicate.
+
+    ``builds_tag`` is the source revision being built (the git branch, tag, or
+    commit cloned from the source repo). Two runs of the same package+version
+    for the same target but a different source revision are distinct Requests:
+    a remediated re-trigger builds a new revision each time, so without this a
+    re-trigger would be conflated with the previous run's cluster resources.
     """
 
     id: int | None
@@ -162,6 +168,7 @@ class Request:
     target: str
     created_at: datetime | None = None
     source_repo: str = ""
+    builds_tag: str = ""
     # Set once the Request's cluster resources have been pruned; None while live.
     pruned_at: datetime | None = None
 
@@ -171,11 +178,17 @@ class Fingerprint:
     """A stable identity for a :class:`Request`, derived from the fields that make
     it unique (ADR-0001, §Fingerprinting).
 
-    :meth:`hash` projects these seven fields to a deterministic digest that is
+    :meth:`hash` projects these eight fields to a deterministic digest that is
     stamped as the :data:`~import_orchestrator.constants.FINGERPRINT_LABEL` label
     onto the resources the orchestrator creates (intake PipelineRun, Release). A
     later invocation can then recognise those resources by querying on the label
     instead of trusting the local cache (the querying side is LWLP-2512).
+
+    ``builds_tag`` (the source revision being built) is part of the identity:
+    without it, two runs of the same package+version+target that build different
+    source revisions -- e.g. successive remediated re-triggers, each off a new
+    branch -- collide on one fingerprint, so a re-trigger is matched to the
+    previous run's PipelineRuns and Releases instead of its own.
     """
 
     namespace: str
@@ -188,6 +201,7 @@ class Fingerprint:
     release_plan: str | None
     target: str
     artifact: str
+    builds_tag: str
 
     @classmethod
     def from_request(cls, request: Request) -> Fingerprint:
@@ -200,6 +214,7 @@ class Fingerprint:
             release_plan=request.release_plan,
             target=request.target,
             artifact=request.artifact,
+            builds_tag=request.builds_tag,
         )
 
     def hash(self) -> str:
@@ -208,7 +223,7 @@ class Fingerprint:
         Uses :mod:`hashlib` (SHA-256) rather than the builtin ``hash()``: the
         builtin is salted per process, so it would produce a different value on
         every invocation and break the "same Request -> same label across runs"
-        guarantee (AC #5). The seven fields are joined in a fixed order with a
+        guarantee (AC #5). The eight fields are joined in a fixed order with a
         separator that cannot occur in the values, so distinct Requests cannot
         collide by field-boundary ambiguity. The hex digest (``[0-9a-f]``) is
         truncated to 63 chars to fit a Kubernetes label value.
@@ -234,6 +249,7 @@ class Fingerprint:
                 self.release_plan or "",
                 self.target,
                 self.artifact,
+                self.builds_tag,
             )
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:_MAX_LABEL_VALUE_LEN]

@@ -57,6 +57,7 @@ def build_request_identity(
     artifact: str,
     release_plan: str = "",
     source_repo: str = "",
+    builds_tag: str = "",
 ) -> dict[str, str]:
     """Assemble the ADR-0001 Request fingerprint from its resolved fields.
 
@@ -66,6 +67,11 @@ def build_request_identity(
     only the field *values* are ecosystem-specific. Centralized here so ecosystems
     supply values, not rules. The returned dict is passed straight to
     ``WorkflowDatabase.get_or_create_request``.
+
+    ``builds_tag`` is the resolved source revision being built. Ecosystems that
+    build a fixed revision per run (e.g. a remediated re-trigger off a new branch)
+    must pass it so two runs of the same package+version+target against different
+    revisions are distinct Requests; ecosystems without the concept omit it.
     """
     identity = {
         "namespace": namespace,
@@ -78,6 +84,8 @@ def build_request_identity(
     }
     if source_repo:
         identity["source_repo"] = source_repo
+    if builds_tag:
+        identity["builds_tag"] = builds_tag
     return identity
 
 
@@ -105,11 +113,13 @@ class Ecosystem(Protocol):
         Maps a ref plus the invocation args to the fingerprint fields a
         ``Request`` is created from: ``namespace``, ``application``, ``component``,
         ``pipeline``, ``release_plan``, ``target`` and ``artifact``, plus an optional
-        ``source_repo`` to distinguish source repositories. Fields not
-        known at ingest (notably ``release_plan`` for ecosystems that discover the
-        ReleasePlan from the snapshot) are returned as the empty string. This is
-        the precursor to the ADR "recipes"; the returned dict is passed straight
-        to ``WorkflowDatabase.get_or_create_request``.
+        ``source_repo`` to distinguish source repositories and an optional
+        ``builds_tag`` to distinguish source revisions (so a re-trigger that builds a
+        different revision is a distinct Request). Fields not known at ingest (notably
+        ``release_plan`` for ecosystems that discover the ReleasePlan from the
+        snapshot) are returned as the empty string. This is the precursor to the ADR
+        "recipes"; the returned dict is passed straight to
+        ``WorkflowDatabase.get_or_create_request``.
         """
         ...
 

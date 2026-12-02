@@ -215,7 +215,20 @@ def test_request_identity_defaults_to_validated_target():
         "target": "VALIDATED",
         "artifact": "bluebird==3.7.2",
         "source_repo": config.DEFAULT_SOURCE_GIT_URL,
+        # The source revision is part of the identity; without --source-revision it
+        # falls back to the default branch, matching the revision the build clones.
+        "builds_tag": config.DEFAULT_SOURCE_REVISION,
     }
+
+
+def test_request_identity_uses_explicit_source_revision():
+    # A re-trigger at a different source revision must be a distinct Request so
+    # reconcile does not adopt the previous revision's resources (ADR-0001).
+    identity = JavaScriptEcosystem().request_identity(
+        "bluebird==3.7.2",
+        argparse.Namespace(source_revision="release/3.7.x"),
+    )
+    assert identity["builds_tag"] == "release/3.7.x"
 
 
 def test_request_identity_validated_stage_target():

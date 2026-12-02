@@ -92,6 +92,9 @@ class JavaScriptEcosystem:
             target=target,
             artifact=ref,
             source_repo=getattr(args, "source_git_url", config.DEFAULT_SOURCE_GIT_URL),
+            # Same revision the PipelineRun builds from (the ``revision`` param), so a
+            # re-trigger at a different source revision is a distinct Request (ADR-0001).
+            builds_tag=getattr(args, "source_revision", config.DEFAULT_SOURCE_REVISION),
         )
 
     def target_skip_release(self, target: str) -> bool:

@@ -34,8 +34,8 @@ from import_orchestrator.models import (
 
 
 def _request(**overrides) -> Request:
-    """A Request with the seven fingerprint fields populated; override one to test
-    that it changes the hash."""
+    """A Request with the fingerprint fields populated (builds_tag defaults to the
+    empty string); override one to test that it changes the hash."""
     fields: dict[str, Any] = {
         "id": 1,
         "namespace": "ns",
@@ -51,8 +51,8 @@ def _request(**overrides) -> Request:
 
 
 class TestFingerprint:
-    def test_from_request_projects_the_seven_fields(self):
-        fp = Fingerprint.from_request(_request())
+    def test_from_request_projects_the_eight_fields(self):
+        fp = Fingerprint.from_request(_request(builds_tag="pkg/1.0.0"))
         assert fp == Fingerprint(
             namespace="ns",
             application="app",
@@ -61,6 +61,7 @@ class TestFingerprint:
             release_plan="rp",
             target="remediated",
             artifact="pkg==1.0.0",
+            builds_tag="pkg/1.0.0",
         )
 
     def test_hash_is_deterministic_across_instances(self):
@@ -77,10 +78,11 @@ class TestFingerprint:
         # fails if someone regresses to a salted or reordered implementation, so
         # it is what actually guards cross-invocation recognition.
         #
-        # Canonical string: "ns\0app\0comp\0import-pnc\0rp\0remediated\0pkg==1.0.0"
+        # Canonical string: "ns\0app\0comp\0import-pnc\0rp\0remediated\0pkg==1.0.0\0"
+        # (the trailing field is builds_tag, empty here).
         assert (
             Fingerprint.from_request(_request()).hash()
-            == "8dc7985b88343eb4aad8c69c329c5c8312a99045b92758b18c0f342b00e3afe"
+            == "80b6b0c7f9c241ac8ffc12df32a1e204eb2482c883933e53b60c8c1d8d6cb7a"
         )
 
     def test_hash_is_label_safe_length(self):
@@ -94,12 +96,21 @@ class TestFingerprint:
 
     @pytest.mark.parametrize(
         "field",
-        ["namespace", "application", "component", "pipeline", "release_plan", "artifact", "target"],
+        ["namespace", "application", "component", "pipeline", "release_plan", "artifact", "target", "builds_tag"],
     )
     def test_changing_any_field_changes_the_hash(self, field):
         base = Fingerprint.from_request(_request()).hash()
         changed = Fingerprint.from_request(_request(**{field: "different"})).hash()
         assert base != changed
+
+    def test_builds_tag_distinguishes_same_version_retrigger(self):
+        # Two runs of the same package+version+target that build different source
+        # revisions (e.g. successive remediated re-triggers, each off its own
+        # branch) must not share a fingerprint, or reconcile matches a re-trigger
+        # to the previous run's cluster resources.
+        first = Fingerprint.from_request(_request(builds_tag="cumulative/1.0.0/pipeline-1")).hash()
+        second = Fingerprint.from_request(_request(builds_tag="cumulative/1.0.0/pipeline-2")).hash()
+        assert first != second
 
     def test_field_boundary_is_unambiguous(self):
         # Shifting a character across a field boundary must not collide: the
@@ -120,6 +131,7 @@ class TestFingerprint:
             release_plan=None,
             target="remediated",
             artifact="pkg==1.0.0",
+            builds_tag="",
         )
         value = absent.hash()
         assert len(value) <= 63 and all(c in "0123456789abcdef" for c in value)
@@ -195,6 +207,7 @@ class TestRequest:
         assert request.created_at is None
         assert request.artifact == "quay.io/repo@sha256:abc"
         assert request.target == "remediated"
+        assert request.builds_tag == ""
 
 
 class TestAttempt:
