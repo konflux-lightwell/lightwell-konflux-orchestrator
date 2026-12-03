@@ -6,6 +6,8 @@ orchestrator reads (``status.conditions``, labels, the test-results annotation).
 no timing: a verb does one thing, immediately.
 
 Names are returned as plain strings; use the read methods to inspect objects.
+
+``behaves(...)`` starts a background reactor that answers what the orchestrator creates (see ``behavior.py``).
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ import pytest
 import requests
 
 from import_orchestrator.constants import FINGERPRINT_LABEL
+
+from .behavior import SUCCEEDS, Behavior, Reactor, Snapshot, Verdict
 
 TEKTON = "/apis/tekton.dev/v1"
 APPSTUDIO = "/apis/appstudio.redhat.com/v1alpha1"
@@ -40,6 +44,7 @@ class FakeCluster:
         self.api_url = api_url
         self.namespace = namespace
         self.application = application
+        self._reactor: Reactor | None = None
 
     # -- HTTP ---------------------------------------------------------------------------------------------
 
@@ -194,6 +199,40 @@ class FakeCluster:
     def fail_release(self, name: str, message: str = "boom") -> None:
         self.set_release_status(name, "False", "Failed", message)
 
+    # -- platform behavior --------------------------------------------------------------------------------
+
+    def behaves(
+        self,
+        *,
+        pipelinerun: Verdict = SUCCEEDS,
+        snapshot: Snapshot | None = Snapshot(),
+        release: Verdict = SUCCEEDS,
+    ) -> None:
+        """Start (or update) the reactor that plays the platform; see ``Behavior`` for the meaning."""
+        behavior = Behavior(pipelinerun=pipelinerun, snapshot=snapshot, release=release)
+        if self._reactor is None:
+            self._reactor = Reactor(self, behavior)
+            self._reactor.start()
+        else:
+            self._reactor.behavior = behavior
+
+    @property
+    def releases_seen(self) -> list[dict[str, Any]]:
+        """Every Release the reactor settled, as it was created (the orchestrator may prune them later)."""
+        return list(self._reactor.releases_seen) if self._reactor else []
+
+    def check(self) -> None:
+        """Raise the reactor's error if it died. Raised once, so teardown does not repeat it."""
+        if self._reactor is not None and self._reactor.error is not None:
+            error, self._reactor.error = self._reactor.error, None
+            raise error
+
+    def stop(self) -> None:
+        """Stop the reactor and raise its error, if it died and nobody has seen it yet."""
+        if self._reactor is not None:
+            self._reactor.stop()
+            self.check()
+
     # -- pruning ------------------------------------------------------------------------------------------
 
     def prune_pipelinerun(self, name: str) -> None:
@@ -210,5 +249,9 @@ class FakeCluster:
 
 @pytest.fixture
 def cluster(cluster_api: str, namespace: str) -> Iterator[FakeCluster]:
-    """A ``FakeCluster`` for the test namespace."""
-    yield FakeCluster(cluster_api, namespace)
+    """A ``FakeCluster`` for the test namespace; its reactor, if started, is stopped afterwards."""
+    fake = FakeCluster(cluster_api, namespace)
+    try:
+        yield fake
+    finally:
+        fake.stop()
