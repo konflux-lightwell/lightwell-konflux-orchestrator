@@ -12,8 +12,9 @@ import pytest
 
 from .harness.cluster import cluster
 from .harness.kind import cluster_api, kind_cluster, kube, namespace
+from .harness.orchestrate import orchestrate, state_db
 
-__all__ = ["cluster", "cluster_api", "kind_cluster", "kube", "namespace"]
+__all__ = ["cluster", "cluster_api", "kind_cluster", "kube", "namespace", "orchestrate", "state_db"]
 
 _HERE = Path(__file__).parent
 _SCENARIOS = _HERE / "scenarios"
