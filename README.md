@@ -584,6 +584,12 @@ Or via tox:
 tox -e py311
 ```
 
+### Integration Tests
+
+Scenarios that run the real command line against a kind cluster with a fake platform live in
+[`tests/integration`](tests/integration/README.md). They are skipped by default; run them with
+`tox -e integration`.
+
 ### Code Standards
 
 The project enforces the following standards, all configured with a **120-character line length** and targeting **Python 3.11**:

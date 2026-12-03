@@ -25,6 +25,8 @@
 - Run `pytest`, `ruff check src/ tests/`, and `ruff format --check src/ tests/`.
 - Use `tox` for the full suite, including the 95% coverage gate, Bandit, and pip-audit;
   use the Ruff version pinned in `tox.ini`.
+- Run `tox -e integration` (needs `kind`) when changing orchestration behavior; see
+  `tests/integration/README.md`.
 
 ## Git
 
