@@ -10,9 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from .harness.cluster import cluster
 from .harness.kind import cluster_api, kind_cluster, kube, namespace
 
-__all__ = ["cluster_api", "kind_cluster", "kube", "namespace"]
+__all__ = ["cluster", "cluster_api", "kind_cluster", "kube", "namespace"]
 
 _HERE = Path(__file__).parent
 _SCENARIOS = _HERE / "scenarios"
