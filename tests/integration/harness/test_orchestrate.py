@@ -1,13 +1,17 @@
-"""The ``orchestrate`` wrapper fails loudly instead of hanging, and reports what the command printed and stored."""
+"""The ``orchestrate`` wrapper fails loudly instead of hanging, keeps every request on the test cluster, and
+reports what the command printed and stored."""
 
 from __future__ import annotations
 
 import pytest
 
+from import_orchestrator import clusters
+from import_orchestrator.ecosystems import ECOSYSTEMS
 from import_orchestrator.models import Phase, PhaseStatus
 
 from .behavior import FAILS, STALLS
 from .cluster import FakeCluster
+from .orchestrate import LeakedRequestError
 
 RUN = ["python", "run", "ntplib==0.4.0", "--target", "REMEDIATED"]
 
@@ -42,3 +46,27 @@ def test_a_failed_run_still_reports_through_the_same_channels(cluster: FakeClust
     assert outcome.payload["status"] == "failed"  # stdout carries only the JSON result...
     assert "Failed" in outcome.stderr  # ...and progress goes to stderr
     assert outcome.phases == {Phase.INTAKE: PhaseStatus.FAILED}
+
+
+@pytest.mark.parametrize("name", list(clusters.CLUSTERS))
+def test_every_cluster_is_the_test_cluster(
+    cluster_api: str, namespace: str, orchestrate, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    assert clusters.cluster_endpoints(name).api == cluster_api
+    assert clusters.cluster_endpoints(name).archive_api == ""
+    for ecosystem in ECOSYSTEMS:
+        if name in ecosystem.clusters:
+            assert ecosystem(name).namespace == namespace
+
+    monkeypatch.delenv("KONFLUX_TOKEN")  # some clusters resolve differently without a token
+    assert clusters.cluster_endpoints(name).api == cluster_api
+
+
+def test_a_request_to_a_real_cluster_fails_the_run(
+    cluster: FakeCluster, orchestrate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(clusters.CLUSTERS, clusters.DEFAULT_CLUSTER, clusters.STONE_PROD_P01)  # one we missed
+    cluster.behaves()
+
+    with pytest.raises(LeakedRequestError, match="api.stone-prod-p01"):
+        orchestrate(*RUN, timeout=10)
