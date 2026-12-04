@@ -56,6 +56,7 @@ def make_parser(cluster: str = DEFAULT_CLUSTER) -> argparse.ArgumentParser:
         Environment Variables:
           KONFLUX_TOKEN or KUBECONFIG  Required for cluster auth
           LIGHTWELL_ARTIFACT_TYPE   Java target (see java run --help for cluster-specific choices)
+          LIGHTWELL_ENABLE_RECONCILIATION   Opt in to cluster reconciliation (default: off; --enable-reconciliation)
           TEKTON_PIPELINE_DIR   Path to the pipeline definitions (defaults to {repo_root}/tekton)
 
         Examples:

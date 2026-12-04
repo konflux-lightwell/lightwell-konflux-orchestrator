@@ -33,6 +33,7 @@ from import_orchestrator.engine import (
     Ingest,
     PipelineMonitor,
     PruneMonitor,
+    Reconciler,
     ReleaseMonitor,
     RequestView,
 )
@@ -140,10 +141,19 @@ def run_single(args: argparse.Namespace, ref: str) -> int:
             identity = eco.request_identity(ref, args)
             Ingest(db, build_identity=lambda r: identity).from_lines([ref])
             request, _ = db.get_or_create_request(**identity)
+            if request.id is None:
+                raise RuntimeError("get_or_create_request returned a Request without an id")
 
             cluster = cluster_endpoints(args.cluster)
             kube = KubeClient(eco.namespace, cluster.api, cluster.archive_api, ui_ns_base=cluster.ui_ns_base)
-            view = RequestView(db, skip_release, preserve_snapshot=getattr(args, "preserve_snapshot", False))
+            # One ref, even when --db is the shared ecosystem database. Reconciling
+            # every row would apply this run's skip_release to other targets.
+            view = RequestView(
+                db,
+                skip_release,
+                request_ids={request.id},
+                preserve_snapshot=getattr(args, "preserve_snapshot", False),
+            )
 
             trigger = ImportTrigger(
                 view=view,
@@ -160,6 +170,14 @@ def run_single(args: argparse.Namespace, ref: str) -> int:
                 prefix=resolve_pipelinerun_prefix(eco, args),
                 release_plan=getattr(args, "release_plan", None),
             )
+            # Cluster reconciliation is opt-in (--enable-reconciliation /
+            # LIGHTWELL_ENABLE_RECONCILIATION); when disabled the orchestrator runs with
+            # reconciler=None, i.e. the prior cache-only behavior.
+            reconciler = (
+                Reconciler(view=view, kube=kube, release_plan=getattr(args, "release_plan", None))
+                if args.enable_reconciliation
+                else None
+            )
 
             orchestrator = ImportOrchestrator(
                 view=view,
@@ -169,6 +187,7 @@ def run_single(args: argparse.Namespace, ref: str) -> int:
                 poll_interval=args.poll_interval,
                 max_retries=args.max_retries,
                 prune_monitor=PruneMonitor(view=view, kube=kube, max_retries=args.max_retries),
+                reconciler=reconciler,
             )
 
             rc = orchestrator.run_until_complete()

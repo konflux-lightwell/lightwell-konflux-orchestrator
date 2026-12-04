@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 
+from import_orchestrator.commands.args import add_reconciliation_arg
 from import_orchestrator.commands.run import run_single
 from import_orchestrator.constants import DEFAULT_MAX_RETRIES, DEFAULT_POLL_INTERVAL
 from import_orchestrator.ecosystems.python_sdist.ecosystem import PythonSdistEcosystem
@@ -76,6 +77,7 @@ def register(subparsers: argparse._SubParsersAction, ecosystem: PythonSdistEcosy
         help="Also write the final result payload as JSON to PATH (in addition to stdout)",
     )
 
+    add_reconciliation_arg(parser)
     parser.set_defaults(func=run, ecosystem=ecosystem)
 
 

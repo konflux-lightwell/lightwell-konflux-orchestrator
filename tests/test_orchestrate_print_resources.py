@@ -227,6 +227,7 @@ class TestPruneFlag:
             max_retries=3,
             poll_interval=0,
             release_plan=None,
+            enable_reconciliation=False,
         )
 
         with (
@@ -274,6 +275,7 @@ class TestPruneFlag:
             poll_interval=0,
             release_plan=None,
             target="REMEDIATED_STAGE",
+            enable_reconciliation=False,
         )
 
         with (
