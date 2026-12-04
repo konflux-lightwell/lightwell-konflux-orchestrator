@@ -170,7 +170,14 @@ def run_single(args: argparse.Namespace, ref: str) -> int:
                 prefix=resolve_pipelinerun_prefix(eco, args),
                 release_plan=getattr(args, "release_plan", None),
             )
-            reconciler = Reconciler(view=view, kube=kube, release_plan=getattr(args, "release_plan", None))
+            # Cluster reconciliation is opt-in (--enable-reconciliation /
+            # LIGHTWELL_ENABLE_RECONCILIATION); when disabled the orchestrator runs with
+            # reconciler=None, i.e. the prior cache-only behavior.
+            reconciler = (
+                Reconciler(view=view, kube=kube, release_plan=getattr(args, "release_plan", None))
+                if args.enable_reconciliation
+                else None
+            )
 
             orchestrator = ImportOrchestrator(
                 view=view,

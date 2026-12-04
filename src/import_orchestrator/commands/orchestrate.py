@@ -21,6 +21,7 @@ import sys
 
 from import_orchestrator.clients import KubeClient
 from import_orchestrator.clusters import cluster_endpoints
+from import_orchestrator.commands.args import add_reconciliation_arg
 from import_orchestrator.constants import DEFAULT_MAX_PARALLEL, DEFAULT_MAX_RETRIES, DEFAULT_POLL_INTERVAL
 from import_orchestrator.database import WorkflowDatabase, warn_if_legacy_database
 from import_orchestrator.ecosystems.base import resolve_pipelinerun_prefix, skip_release_for_run
@@ -82,6 +83,7 @@ def add_common_orchestrate_args(parser: argparse.ArgumentParser) -> None:
             "resolving one based on the Konflux application."
         ),
     )
+    add_reconciliation_arg(parser)
 
 
 def _is_database_empty(db: WorkflowDatabase) -> bool:
@@ -142,7 +144,14 @@ def run_orchestrate(args: argparse.Namespace, empty_db_warning: str) -> int:
             prefix=resolve_pipelinerun_prefix(eco, args),
             release_plan=getattr(args, "release_plan", None),
         )
-        reconciler = Reconciler(view=view, kube=kube, release_plan=getattr(args, "release_plan", None))
+        # Cluster reconciliation is opt-in (--enable-reconciliation /
+        # LIGHTWELL_ENABLE_RECONCILIATION); when disabled the orchestrator runs with
+        # reconciler=None, i.e. the prior cache-only behavior.
+        reconciler = (
+            Reconciler(view=view, kube=kube, release_plan=getattr(args, "release_plan", None))
+            if args.enable_reconciliation
+            else None
+        )
 
         prune_monitor = PruneMonitor(view=view, kube=kube, max_retries=args.max_retries)
 

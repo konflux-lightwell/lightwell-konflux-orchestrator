@@ -64,6 +64,7 @@ def _args(**overrides):
         db_explicit=False,
         db=None,
         output_json=None,
+        enable_reconciliation=False,
     )
     base.update(overrides)
     return argparse.Namespace(**base)
@@ -362,10 +363,29 @@ class TestSkipRelease:
             patch.object(ImportOrchestrator, "run_until_complete", lambda self: 0),
             patch.object(Reconciler, "__init__", capturing_init),
         ):
-            run_single(_args(), _REF)
+            run_single(_args(enable_reconciliation=True), _REF)
 
         assert captured["request_ids"] is not None
         assert len(captured["request_ids"]) == 1
+
+    def _reconciler_built(self, tmp_path, monkeypatch, args):
+        monkeypatch.setattr("tempfile.mkdtemp", lambda *a, **k: str(tmp_path / "eph"))
+        built: dict = {}
+
+        with (
+            patch("import_orchestrator.commands.run.KubeClient"),
+            patch.object(ImportOrchestrator, "run_until_complete", lambda self: 0),
+            patch.object(Reconciler, "__init__", lambda *a, **k: built.setdefault("called", True) and None),
+        ):
+            run_single(args, _REF)
+
+        return "called" in built
+
+    def test_no_reconciler_when_disabled(self, tmp_path, monkeypatch):
+        assert self._reconciler_built(tmp_path, monkeypatch, _args(enable_reconciliation=False)) is False
+
+    def test_reconciler_when_enabled(self, tmp_path, monkeypatch):
+        assert self._reconciler_built(tmp_path, monkeypatch, _args(enable_reconciliation=True)) is True
 
 
 @pytest.mark.parametrize("target", ["VALIDATED", "VALIDATED-STAGE"])
