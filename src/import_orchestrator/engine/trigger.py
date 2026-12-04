@@ -70,11 +70,13 @@ class ImportTrigger:
         Returns:
             The number of imports successfully triggered.
         """
-        available_slots = max(0, self.max_parallel - self.view.in_flight_count())
+        available_slots = max(0, self.max_parallel - self.view.in_flight_count(skip_ids=self._skipped))
         if available_slots == 0:
             return 0
 
-        candidates = (self.view.pending() + self.view.retry_candidates(self.max_retries))[:available_slots]
+        candidates = [
+            r for r in (self.view.pending() + self.view.retry_candidates(self.max_retries)) if r.id not in self._skipped
+        ][:available_slots]
 
         triggered = 0
         for request in candidates:

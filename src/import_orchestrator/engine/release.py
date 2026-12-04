@@ -79,6 +79,8 @@ class ReleaseMonitor:
         eligible: list[tuple[int, str, str, dict[Phase, AttemptPhase]]] = []
         for request in self.view.requests():
             assert request.id is not None
+            if request.id in self._skipped:
+                continue
             phases = self.db.latest_phase_map(request.id)
             intake = phases.get(Phase.INTAKE)
             if intake is None or intake.status != PhaseStatus.SUCCESS or intake.attempt_id is None:
