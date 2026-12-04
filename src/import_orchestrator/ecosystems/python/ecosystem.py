@@ -67,9 +67,15 @@ class PythonEcosystem:
         return apply_pipeline_overrides(manifest, pipeline_path)
 
     def request_identity(self, ref: str, args: argparse.Namespace) -> dict[str, str]:
-        package, _ = parse_ref(ref)
+        package, version = parse_ref(ref)
         target = getattr(args, "target", config.DEFAULT_TARGET)
         cfg = config.TARGET_CONFIGS[target]
+        # Resolve builds_tag the same way the PipelineRun builder does (see
+        # build_pipelinerun_manifest), so the Request identity matches the revision
+        # actually built and stamped on the intake PipelineRun. A remediated
+        # re-trigger passes an explicit --builds-ref each time; a validated build
+        # omits it and falls back to the "<package>/<version>" tag.
+        builds_tag = getattr(args, "builds_tag", None) or f"{package}/{version}"
         return build_request_identity(
             namespace=self.namespace,
             application=cfg["app"],
@@ -83,6 +89,7 @@ class PythonEcosystem:
                 getattr(args, "lightwell_builds_repo_base", config.LIGHTWELL_BUILDS_REPO_BASE),
                 getattr(args, "lightwell_builds_repo_url", None),
             ),
+            builds_tag=builds_tag,
         )
 
     def target_skip_release(self, target: str) -> bool:

@@ -223,6 +223,9 @@ def test_request_identity_defaults_to_remediated_target():
         "target": "REMEDIATED",
         "artifact": "foolib==0.4.0",
         "source_repo": f"{config.LIGHTWELL_BUILDS_REPO_BASE}/pypi.org-foolib",
+        # Without --builds-ref the identity falls back to the "<package>/<version>"
+        # tag, matching the revision the PipelineRun builder clones by default.
+        "builds_tag": "foolib/0.4.0",
     }
 
 
@@ -231,6 +234,15 @@ def test_request_identity_honours_target():
     assert identity["application"] == "scratch-build"
     assert identity["target"] == "SCRATCH"
     assert identity["artifact"] == "foolib==0.4.0"
+
+
+def test_request_identity_uses_explicit_builds_ref():
+    # A remediated re-trigger passes --builds-ref (a new branch each time); it must
+    # reach the Request identity so two re-triggers of the same version are distinct
+    # Requests and reconcile does not adopt the previous run's resources.
+    args = argparse.Namespace(builds_tag="cumulative/0.4.0/pipeline-19776828")
+    identity = PythonEcosystem().request_identity("foolib==0.4.0", args)
+    assert identity["builds_tag"] == "cumulative/0.4.0/pipeline-19776828"
 
 
 @pytest.mark.parametrize("target", ["VALIDATED", "VALIDATED-STAGE", "REMEDIATED", "NOVEL", "SCRATCH"])

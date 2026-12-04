@@ -60,6 +60,19 @@ class TestRequests:
         assert not inserted
         assert again.id == first.id
 
+    def test_different_builds_tag_creates_new_request(self, store):
+        # Two runs of the same artifact+target that build different source
+        # revisions must be distinct Requests, so a remediated re-trigger is not
+        # deduped onto the previous run's row.
+        first, _ = _make_request(store, builds_tag="cumulative/1.0.0/pipeline-1")
+        second, inserted = _make_request(store, builds_tag="cumulative/1.0.0/pipeline-2")
+        assert inserted
+        assert second.id != first.id
+        assert store.get_request(second.id).builds_tag == "cumulative/1.0.0/pipeline-2"
+        again, inserted = _make_request(store, builds_tag=first.builds_tag)
+        assert not inserted
+        assert again.id == first.id
+
     def test_get_or_create_inserts_new(self, store: WorkflowDatabase):
         request, was_inserted = _make_request(store)
         assert was_inserted is True

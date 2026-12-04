@@ -117,9 +117,13 @@ class WorkflowDatabase:
                 artifact TEXT NOT NULL,
                 target TEXT NOT NULL,
                 source_repo TEXT NOT NULL DEFAULT '',
+                builds_tag TEXT NOT NULL DEFAULT '',
                 created_at TIMESTAMP NOT NULL,
                 pruned_at TIMESTAMP,
-                UNIQUE(namespace, application, component, pipeline, release_plan, target, artifact, source_repo)
+                UNIQUE(
+                    namespace, application, component, pipeline, release_plan,
+                    target, artifact, source_repo, builds_tag
+                )
             )
         """
         )
@@ -168,11 +172,14 @@ class WorkflowDatabase:
         artifact: str,
         target: str,
         source_repo: str = "",
+        builds_tag: str = "",
     ) -> tuple[Request, bool]:
         """Create a Request for an artifact/target, or return the existing one.
 
-        The identifying fields include the source repository when supplied;
-        re-importing the same artifact, target and source is a no-op.
+        The identifying fields include the source repository and the source
+        revision (``builds_tag``) when supplied; re-importing the same artifact,
+        target, source and revision is a no-op, while a re-trigger that builds a
+        different revision is a distinct Request.
 
         Returns:
             Tuple of (Request, was_inserted) where was_inserted is True if newly
@@ -185,10 +192,11 @@ class WorkflowDatabase:
         cursor.execute(
             """
             INSERT OR IGNORE INTO requests
-                (namespace, application, component, pipeline, release_plan, artifact, target, source_repo, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (namespace, application, component, pipeline, release_plan, artifact, target, source_repo,
+                 builds_tag, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-            (namespace, application, component, pipeline, release_plan, artifact, target, source_repo, now),
+            (namespace, application, component, pipeline, release_plan, artifact, target, source_repo, builds_tag, now),
         )
         was_inserted = cursor.rowcount > 0
         self.conn.commit()
@@ -197,9 +205,9 @@ class WorkflowDatabase:
             """
             SELECT * FROM requests
             WHERE namespace = ? AND application = ? AND component = ? AND pipeline = ?
-              AND release_plan = ? AND target = ? AND artifact = ? AND source_repo = ?
+              AND release_plan = ? AND target = ? AND artifact = ? AND source_repo = ? AND builds_tag = ?
         """,
-            (namespace, application, component, pipeline, release_plan, target, artifact, source_repo),
+            (namespace, application, component, pipeline, release_plan, target, artifact, source_repo, builds_tag),
         )
         return self._row_to_request(cursor.fetchone()), was_inserted
 
@@ -459,6 +467,7 @@ class WorkflowDatabase:
             artifact=row["artifact"],
             target=row["target"],
             source_repo=row["source_repo"],
+            builds_tag=row["builds_tag"],
             created_at=self._parse_timestamp(row["created_at"]),
             pruned_at=self._parse_timestamp(row["pruned_at"]),
         )
