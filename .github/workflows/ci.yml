@@ -25,3 +25,28 @@ jobs:
           cache: pip
       - run: pip install tox
       - run: tox -e ${{ matrix.toxenv }}
+
+  # Integration tests run the real orchestrator against a kind API server (CRDs only, fake platform controllers).
+  # Kept apart from the matrix above: it needs a container runtime and takes longer than the unit tests.
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIND_VERSION: v0.29.0
+      KIND_SHA256: c72eda46430f065fb45c5f70e7c957cc9209402ef309294821978677c8fb3284
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+          cache: pip
+      - name: Install kind (pinned, checksum-verified)
+        run: |
+          curl -sSfL -o kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  kind" | sha256sum --check
+          sudo install -m 0755 kind /usr/local/bin/kind
+          kind version
+          kubectl version --client
+      - run: pip install tox
+      - run: tox -e integration

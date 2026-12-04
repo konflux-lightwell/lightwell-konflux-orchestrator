@@ -38,6 +38,13 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Integration tests need a kind cluster, so they are skipped by default; select them with `-m integration`.
+addopts = "-m 'not integration'"
+markers = [
+    "integration: runs against a real (kind) Kubernetes API server",
+    "scenario: an integration test that runs a Request against a fake platform (a behavior story)",
+    "harness: an integration test of the support code under tests/integration/harness",
+]
 
 [tool.mypy]
 python_version = "3.11"
