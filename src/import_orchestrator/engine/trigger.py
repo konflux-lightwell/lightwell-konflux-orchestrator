@@ -165,7 +165,7 @@ class ImportTrigger:
         )
         attempts = self.db.attempt_count(request.id)
         retry_indicator = f" (attempt {attempts})" if attempts > 1 else ""
-        print(f"  Triggered: {tag}{retry_indicator}", file=sys.stderr)
+        print(f"  Triggered: {tag}{retry_indicator} (PipelineRun: {pr_name})", file=sys.stderr)
         return 1
 
     def _open_attempt(self, request_id: int) -> Attempt:

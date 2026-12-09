@@ -225,7 +225,7 @@ class TestTriggerNextBatch:
         assert "PipelineRun creation failed" in intake.error_message
 
     def test_records_intake_reference_on_success(
-        self, trigger: ImportTrigger, db: WorkflowDatabase, mock_kube: MagicMock
+        self, trigger: ImportTrigger, db: WorkflowDatabase, mock_kube: MagicMock, capsys
     ):
         """A successful trigger records the PipelineRun as the intake reference."""
         request = _seed_request(db, "tag-ok")
@@ -238,6 +238,10 @@ class TestTriggerNextBatch:
         assert intake.status == PhaseStatus.RUNNING
         assert intake.reference_type == ClusterResource.PIPELINE_RUN
         assert intake.reference_id == "pnc-import-12345"
+
+        captured = capsys.readouterr()
+        assert "PipelineRun: pnc-import-12345" in captured.err
+        assert captured.out == ""
 
     def test_triggers_retry_candidate_as_new_attempt(self, trigger: ImportTrigger, db: WorkflowDatabase):
         """A failed import is retried as a brand-new Attempt; history is preserved."""
