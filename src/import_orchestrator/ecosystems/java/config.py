@@ -33,7 +33,13 @@ STONE_PROD_P01 = ClusterTargets(
         "VALIDATED": Target.for_application("pnc-import"),
         "REMEDIATED": Target.for_application("pnc-import-remediated"),
         "NOVEL": Target.for_application("pnc-import-novel"),
-        "STAGE": Target.for_application("pnc-import-stage"),
+        # Every pnc-import-stage ReleasePlan is gated behind auto-release:
+        # 'false' (konflux-release-data !!23425), so stage releases can only
+        # be created by naming the ReleasePlan; the application-level lookup
+        # refuses auto-release: 'false' plans by design (LWLP-7108). CT stage
+        # imports carry validated content, so STAGE pins the validated stage
+        # plan, mirroring the <target>-to-stage convention on kflux-lw-p01.
+        "STAGE": Target.for_application("pnc-import-stage", release_plan="pnc-import-java-pulp-validated-stage"),
     },
 )
 KFLUX_LW_P01 = ClusterTargets(

@@ -102,17 +102,28 @@ def test_java_namespace():
     assert JavaEcosystem().namespace == "lightwell-poc-tenant"
 
 
-def test_request_identity_leaves_release_plan_empty():
+def test_request_identity_pins_the_gated_stage_release_plan():
+    """The stone-prod STAGE target names its gated ReleasePlan (LWLP-7108).
+
+    Every pnc-import-stage ReleasePlan is auto-release: 'false', so the
+    application-level lookup refuses them; the target must pin the plan that
+    CT stage content releases through.
+    """
     identity = JavaEcosystem().request_identity("quay.io/repo:lw-ABC@sha256:deadbeef", _args("STAGE"))
     assert identity == {
         "namespace": "lightwell-poc-tenant",
         "application": "pnc-import-stage",
         "component": "pnc-import-stage",
         "pipeline": "pnc-import",
-        "release_plan": "",
+        "release_plan": "pnc-import-java-pulp-validated-stage",
         "target": "stage",
         "artifact": "quay.io/repo:lw-ABC@sha256:deadbeef",
     }
+
+
+def test_request_identity_leaves_release_plan_empty_on_auto_releasing_targets():
+    identity = JavaEcosystem().request_identity("quay.io/repo:lw-ABC@sha256:deadbeef", _args("VALIDATED"))
+    assert identity["release_plan"] == ""
 
 
 def test_build_pipelinerun_uses_ecosystem_namespace(monkeypatch, tmp_path):

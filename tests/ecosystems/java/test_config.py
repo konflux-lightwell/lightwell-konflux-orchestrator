@@ -46,6 +46,20 @@ def test_artifact_configs_entries_have_required_fields():
         assert target.service_account == f"build-pipeline-{target.component}"
 
 
+def test_stage_target_pins_its_gated_release_plan():
+    """Only the STAGE target names a ReleasePlan, and it names the validated one.
+
+    The stone-prod pnc-import-stage ReleasePlans are all auto-release: 'false',
+    so a stage release can only be created against a named plan (LWLP-7108).
+    Non-stage targets auto-release through their single unlabelled plan and
+    must stay empty, matching the lw_targets convention on kflux-lw-p01.
+    """
+    assert STONE_PROD_P01.targets["STAGE"].release_plan == "pnc-import-java-pulp-validated-stage"
+    for name, target in STONE_PROD_P01.targets.items():
+        if name != "STAGE":
+            assert target.release_plan == "", name
+
+
 def test_pipeline_definition_path_default():
     path = pipeline_definition_path()
     assert path.name == "pnc-import.yaml"
