@@ -1,0 +1,81 @@
+# Manual test submission for the multi-arch python wheels pipeline.
+#
+# This file is deliberately NOT under .tekton/ — Pipelines-as-Code never
+# triggers it. The python-build pipelines are baked into the orchestrator
+# container image and submitted by the orchestrator service in production,
+# and Konflux tenants do not allow creating Pipeline objects. The way to
+# exercise an unmerged pipeline is therefore to submit a PipelineRun by
+# hand (needs maintainer rights in the tenant):
+#
+#   oc create -f tekton/pipelines/python-build-multi-arch/manual-test-pipelinerun.yaml
+#
+# The PipelineRun references the pipeline straight from this PR branch via
+# the git resolver, so it exercises exactly the code under review. If the
+# tenant's resolver restrictions reject git-resolved pipeline refs, embed
+# the spec instead: replace the pipelineRef block below with
+#   pipelineSpec: <output of: yq '.spec' tekton/pipelines/python-build-multi-arch/python-build-multi-arch.yaml>
+#
+# Before submitting:
+#   - BUILD_CONFIGS_REPO_URL defaults to the calunga-python build-configs
+#     repository — the same repo the production python-sdist-ingest pipeline
+#     pins for the source-to-sdist task.
+#   - Scratch is the recommended BUILD_TYPE for the first runs: the
+#     attach-build-index step is skipped for Scratch, and python-scratch-build
+#     has an integration test but no ReleasePlan, so nothing can release.
+# The run lands in lightwell-python-tenant as build-pipeline-python-scratch-build,
+# pushing wheels (x86_64 + arm64) to the scratch component's workloads repo
+# under an expiring tag.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: python-build-multi-arch-test
+  namespace: lightwell-python-tenant
+  labels:
+    appstudio.openshift.io/application: python-scratch-build
+    appstudio.openshift.io/component: python-scratch-build
+    pipelines.appstudio.openshift.io/type: test
+spec:
+  pipelineRef:
+    resolver: git
+    params:
+    - name: url
+      value: https://github.com/konflux-lightwell/lightwell-konflux-orchestrator
+    - name: revision
+      value: fromager-build-wheels-remote
+    - name: pathInRepo
+      value: tekton/pipelines/python-build-multi-arch/python-build-multi-arch.yaml
+  params:
+  - name: PACKAGE
+    value: ntplib
+  - name: VERSION
+    value: 0.4.0
+  - name: BUILD_TYPE
+    value: Scratch
+  - name: BUILD_CONFIGS_REPO_URL
+    # calunga-python build-configs, matching the production python-sdist-ingest
+    # default consumed by the same source-to-sdist task.
+    value: https://gitlab.cee.redhat.com/lightwell/lightwell-builds/build-configs/calunga-python
+  - name: BUILD_CONFIGS_REVISION
+    value: main
+  - name: LIGHTWELL_BUILDS_REPO_URL
+    value: https://gitlab.cee.redhat.com/lightwell/lightwell-builds/pypi.org-ntplib
+  - name: LIGHTWELL_BUILDS_TAG
+    value: ntplib/0.4.0
+  - name: IMAGE
+    value: quay.io/redhat-user-workloads/lightwell-python-tenant/python-scratch-build/python-scratch-build:multiarch-test
+  - name: ociStorage
+    value: quay.io/redhat-user-workloads/lightwell-python-tenant/python-scratch-build/python-scratch-build:multiarch-test.src
+  - name: IMAGE_EXPIRES_AFTER
+    value: 2d
+  - name: ociArtifactExpiresAfter
+    value: 2d
+  - name: WHEEL_SERVER_URL
+    value: ''
+  taskRunTemplate:
+    serviceAccountName: build-pipeline-python-scratch-build
+  timeouts:
+    pipeline: 2h0m0s
+  workspaces:
+  - name: git-auth
+    secret:
+      secretName: lightwell-builds-git-auth
