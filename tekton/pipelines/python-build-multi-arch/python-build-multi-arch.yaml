@@ -1,0 +1,500 @@
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: python-build-multi-arch
+  annotations:
+    tekton.dev/pipelines.minVersion: 1.0.0
+    tekton.dev/tags: python, wheels, fromager, lightwell, konflux
+  labels:
+    app.kubernetes.io/version: "0.1"
+spec:
+  description: |-
+    Build Python wheels from a lightwell-builds git repository (multi-arch test variant of python-build).
+    Supports two build modes controlled by BUILD_TYPE:
+    Remediated (Backport or Novel):
+      Builds CVE-remediated wheels. B and N version components are computed from
+      git history and appended as a local version suffix (+rhlw.{B}[.n.{N}]).
+      A prebuilt wheel server is consulted for dependency resolution.
+
+    Validated:
+      Builds a straight upstream rebuild. No version suffix is applied — the
+      wheel ships with the upstream version as-is. An optional prebuilt wheel
+      server can be used for dependency resolution.
+
+    Pipeline flow:
+      1. git-clone-oci-ta: Clone pypi.org-<package> from lightwell-builds at the
+         specified tag (e.g. ntplib/0.4.0), producing a Trusted Artifact.
+      2. source-to-sdist: Run lightwell-source-to-sdist to prepare a deterministic
+         sdist and a JSON build-config snapshot, then export both as a Trusted Artifact.
+      3. python-fromager-build-wheels: Run lightwell-build-wheels to build and verify
+         wheels using the restored sdist and configuration. Publish the wheels and
+         SBOMs, then export the produced/cached manifest as a Trusted Artifact.
+      4. clamav-scan: Scan the wheels artifact for malware.
+      5. attach-build-index: Run fath-cuan-attach-build-index with the restored source
+         and wheel manifest, attaching the index to the exact wheels image digest.
+         Remediated builds require authoritative vulnerability evidence. Validated
+         builds publish an empty vulnerability list without consulting Git evidence.
+
+    Multi-platform: after the primary wheels platform, a second (MPC
+    remote) wheels step builds WHEELS_BUILD_PLATFORMS[1] into a
+    platform-suffixed artifact; build-wheels-index then merges both
+    platform artifacts into ONE multi-arch index on the canonical IMAGE
+    tag, and every downstream consumer — clamav scan, build-index
+    attachment, pipeline results, release — consumes that index, the same
+    layout Konflux multi-platform container pipelines use.
+
+  params:
+    - name: PACKAGE
+      description: >-
+        Canonical Python package name (PEP 503 normalized, hyphens only).
+        For example: ntplib, urllib3, pillow.
+      type: string
+
+    - name: VERSION
+      description: >-
+        Package version string to build. For example: 0.4.0, 2.5.0.
+      type: string
+
+    - name: BUILD_TYPE
+      description: >-
+        Build mode. Accepted values:
+          Backport — remediated build, B/N from commits since ingestion tag.
+          Novel    — remediated build, B from ingestion→baseline, N from baseline→HEAD.
+          Validated — upstream rebuild; no version suffix, optional wheel server.
+      type: string
+    - name: BUILD_CONFIGS_REPO_URL
+      description: Build-config registry URL, supplied by the orchestrator.
+      type: string
+    - name: BUILD_CONFIGS_REVISION
+      description: Build-config Git revision, supplied by the orchestrator.
+      type: string
+
+    - name: WHEELS_BUILD_PLATFORMS
+      description: >-
+        Platforms for the remote (multi-platform-controller) wheels build,
+        one wheels artifact per entry. The first entry is the primary
+        platform: its wheels publish the canonical IMAGE tag and carry the
+        whole release contract (clamav, attach-build-index, pipeline
+        results). The second entry builds a secondary artifact under a
+        platform-suffixed tag, scanned by its own clamav step. Exactly two
+        entries are consumed by this pipeline's two wheels steps.
+        linux/x86_64 runs in-cluster on an MPC localhost; other platforms
+        (e.g. linux-m2xlarge/arm64) run on MPC-provisioned remote VMs, which
+        exercise the SSH/rsync/podman path. Values must be platforms the MPC
+        serves in the executing tenant. Both platform artifacts carry a
+        platform suffix; the canonical IMAGE tag is taken by the multi-arch
+        index built from them (build-wheels-index) — the same layout the
+        Konflux container-build-catalog multi-platform pipelines use. s390x
+        and ppc64le MPC platforms can be added once the python-builder
+        images ship for them and this pipeline's two-entry shape is
+        extended.
+      type: array
+      default:
+        - linux/x86_64
+        - linux-m2xlarge/arm64
+
+    - name: PYTHON_BUILDER_IMAGE
+      description: Digest-pinned python-builder image containing the Lightwell task CLIs.
+      type: string
+      # Multi-arch (amd64 and arm64) CLI image; MPC remote VMs pull the variant
+      # matching WHEELS_PLATFORM, so the legacy amd64-only pin cannot serve
+      # remote arm64 builds.
+      default: quay.io/light-factory/python-builder-cli@sha256:583456e7b8196df1b61b74e7209eff5e5cf4b9917037b23150c51c29ed34f47d
+
+    - name: FATH_CUAN_IMAGE
+      description: Digest-pinned fath-cuan image.
+      type: string
+      default: quay.io/light-factory/fath-cuan:latest@sha256:439c6178225f5435f53e8db8a73c86ef37806ef28b35a8baa604e63956581b28
+
+    - name: LIGHTWELL_BUILDS_REPO_URL
+      description: >-
+        URL of the lightwell-builds git repository for this package.
+        For example: https://gitlab.cee.redhat.com/lightwell/lightwell-builds/pypi.org-ntplib
+      type: string
+
+    - name: LIGHTWELL_BUILDS_TAG
+      description: >-
+        Git tag in the lightwell-builds repo identifying this version.
+        Format: <canonical-name>/<version>, e.g. ntplib/0.4.0
+      type: string
+
+    - name: IMAGE
+      description: >-
+        Destination OCI image reference for the wheels artifact.
+        For example: quay.io/redhat-user-workloads/lightwell-python-tenant/ntplib:0.4.0
+      type: string
+
+    - name: ociStorage
+      description: >-
+        OCI reference used as the store for Trusted Artifacts.
+        Typically $(params.IMAGE).src — a distinct tag on the same repo.
+      type: string
+
+    - name: ociArtifactExpiresAfter
+      description: >-
+        Expiration for Trusted Artifact OCI objects. Empty means no expiry.
+        Time values: 1h, 2d, 3w.
+      type: string
+      default: ""
+
+    - name: IMAGE_EXPIRES_AFTER
+      description: >-
+        Expiration for the wheels OCI artifact. Empty means keep the tag.
+        Time values: 1h, 2d, 3w.
+      type: string
+      default: ""
+
+    - name: WHEEL_SERVER_URL
+      description: >-
+        Wheel server URL for prebuilt wheel lookup during fromager dependency
+        resolution. Pass an empty string (the default for Validated builds) to
+        disable prebuilt wheel lookup and resolve all dependencies from source.
+      type: string
+      default: ""
+
+    - name: caTrustConfigMapName
+      description: The name of the ConfigMap to read CA bundle data from.
+      type: string
+      default: trusted-ca
+
+    - name: caTrustConfigMapKey
+      description: The name of the key in the ConfigMap that contains the CA bundle data.
+      type: string
+      default: ca-bundle.crt
+
+  workspaces:
+    - name: git-auth
+      description: >-
+        Basic-auth credentials for cloning the lightwell-builds git repository.
+        Bound to a secret by the PipelineRun.
+      optional: false
+
+  results:
+    - name: IMAGE_URL
+      description: OCI artifact repository and tag where the multi-arch wheels index was pushed.
+      value: $(tasks.build-wheels-index.results.IMAGE_URL)
+    - name: IMAGE_DIGEST
+      description: Digest of the multi-arch wheels OCI index.
+      value: $(tasks.build-wheels-index.results.IMAGE_DIGEST)
+    - name: IMAGE_REF
+      description: Full OCI reference (repo@digest) of the multi-arch wheels index.
+      value: $(tasks.build-wheels-index.results.IMAGE_REF)
+    - name: BUILD_INDEX_ATTACHED_REF
+      description: Digest-pinned wheels image receiving the build-index referrer.
+      value: $(tasks.attach-build-index.results.BUILD_INDEX_ATTACHED_REF)
+    - name: CHAINS-GIT_URL
+      description: >-
+        URL of the lightwell-builds git repository that was cloned. Required by
+        the Konflux Integration Service to create a Snapshot from this build.
+      value: $(tasks.clone-lightwell-builds.results.url)
+    - name: CHAINS-GIT_COMMIT
+      description: >-
+        Commit SHA that was checked out. Required by the Konflux Integration
+        Service to create a Snapshot from this build.
+      value: $(tasks.clone-lightwell-builds.results.commit)
+    - name: BUILD_INDEX_DIGEST
+      description: >-
+        Sha256 content digest of the attached build-index.json, emitted by
+        attach-build-index so Tekton Chains attests it (LWLP-3276).
+      value: $(tasks.attach-build-index.results.BUILD_INDEX_DIGEST)
+
+  tasks:
+    # ── Step 1: Clone lightwell-builds repo at the specified tag ──────────────
+    - name: clone-lightwell-builds
+      taskRef:
+        resolver: bundles
+        params:
+          - name: bundle
+            value: quay.io/konflux-ci/tekton-catalog/task-git-clone-oci-ta:0.1@sha256:d30f13dd15daf89dd6dc645243b3444d35570d13f7840c3fd65e366022515205
+          - name: name
+            value: git-clone-oci-ta
+          - name: kind
+            value: task
+      params:
+        - name: url
+          value: $(params.LIGHTWELL_BUILDS_REPO_URL)
+        - name: revision
+          value: $(params.LIGHTWELL_BUILDS_TAG)
+        - name: ociStorage
+          value: $(params.ociStorage)
+        - name: ociArtifactExpiresAfter
+          value: $(params.ociArtifactExpiresAfter)
+        - name: caTrustConfigMapName
+          value: $(params.caTrustConfigMapName)
+        - name: caTrustConfigMapKey
+          value: $(params.caTrustConfigMapKey)
+        - name: depth
+          value: "0"
+        - name: fetchTags
+          value: "true"
+      workspaces:
+        - name: basic-auth
+          workspace: git-auth
+
+    # ── Step 2: Prepare sdist and build-config snapshot → Trusted Artifact ────
+    - name: source-to-sdist
+      taskRef:
+        resolver: bundles
+        params:
+          - name: bundle
+            value: quay.io/light-factory/tekton-catalog/task-source-to-sdist:0.2@sha256:4cc15c186c4a6bc943f1efbaba11882a5e042ec9c8656c5a64a0b98ae2aa7299
+          - name: name
+            value: source-to-sdist
+          - name: kind
+            value: task
+      runAfter:
+        - clone-lightwell-builds
+      params:
+        - name: PYTHON_BUILDER_IMAGE
+          value: $(params.PYTHON_BUILDER_IMAGE)
+        - name: SOURCE_ARTIFACT
+          value: $(tasks.clone-lightwell-builds.results.SOURCE_ARTIFACT)
+        - name: PACKAGE
+          value: $(params.PACKAGE)
+        - name: VERSION
+          value: $(params.VERSION)
+        - name: BUILD_TYPE
+          value: $(params.BUILD_TYPE)
+        - name: BUILD_CONFIGS_REPO_URL
+          value: $(params.BUILD_CONFIGS_REPO_URL)
+        - name: BUILD_CONFIGS_REVISION
+          value: $(params.BUILD_CONFIGS_REVISION)
+        - name: LIGHTWELL_BUILDS_TAG
+          value: $(params.LIGHTWELL_BUILDS_TAG)
+        - name: ociStorage
+          value: $(params.ociStorage)
+        - name: ociArtifactExpiresAfter
+          value: $(params.ociArtifactExpiresAfter)
+        - name: caTrustConfigMapName
+          value: $(params.caTrustConfigMapName)
+        - name: caTrustConfigMapKey
+          value: $(params.caTrustConfigMapKey)
+      workspaces:
+        - name: git-auth
+          workspace: git-auth
+
+    # ── Step 3: Build wheels and SBOMs → wheels artifact and manifest ─
+    - name: fromager-build-wheels
+      # Test wiring for python-builder#185: resolve the NOT-YET-RELEASED remote
+      # variant directly from the PR branch in the fork. Once #185 merges and
+      # the tenant-release produces the task bundle, switch back to:
+      #   resolver: bundles
+      #   params:
+      #     - name: bundle
+      #       value: quay.io/light-factory/tekton-catalog/task-fromager-build-wheels-remote:0.1@sha256:<digest>
+      #     - name: name
+      #       value: python-fromager-build-wheels-remote
+      #     - name: kind
+      #       value: task
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/fabriziosta/python-builder
+          - name: revision
+            value: fromager-build-wheels-remote
+          - name: pathInRepo
+            value: tekton/tasks/python-fromager-build-wheels-remote/0.1/python-fromager-build-wheels-remote.yaml
+      runAfter:
+        - source-to-sdist
+      params:
+        - name: PLATFORM
+          # Primary platform: publishes the canonical IMAGE tag consumed by
+          # the release contract.
+          value: $(params.WHEELS_BUILD_PLATFORMS[0])
+        - name: IMAGE_APPEND_PLATFORM
+          # Both platform artifacts are suffixed; the canonical IMAGE tag is
+          # owned by the multi-arch index (see build-wheels-index).
+          value: "true"
+        - name: PYTHON_BUILDER_IMAGE
+          value: $(params.PYTHON_BUILDER_IMAGE)
+        - name: ociStorage
+          value: $(params.ociStorage)
+        - name: ociArtifactExpiresAfter
+          value: $(params.ociArtifactExpiresAfter)
+        - name: SDISTS_ARTIFACT
+          value: $(tasks.source-to-sdist.results.SDISTS_ARTIFACT)
+        - name: PACKAGE
+          value: $(params.PACKAGE)
+        - name: VERSION
+          value: $(params.VERSION)
+        - name: COMPUTED_VERSION
+          value: $(tasks.source-to-sdist.results.COMPUTED_VERSION)
+        - name: BUILD_TYPE
+          value: $(params.BUILD_TYPE)
+        - name: IMAGE
+          value: $(params.IMAGE)
+        - name: IMAGE_EXPIRES_AFTER
+          value: $(params.IMAGE_EXPIRES_AFTER)
+        - name: WHEEL_SERVER_URL
+          value: $(params.WHEEL_SERVER_URL)
+        - name: caTrustConfigMapName
+          value: $(params.caTrustConfigMapName)
+        - name: caTrustConfigMapKey
+          value: $(params.caTrustConfigMapKey)
+
+    # ── Step 3b: Secondary-platform wheels → platform-suffixed artifact ──
+    - name: fromager-build-wheels-secondary
+      # The same git-resolved remote task as the primary wheels step (see the
+      # comment above for the switch-back-to-bundles plan once #185 releases).
+      # A second explicit step rather than a matrix over
+      # WHEELS_BUILD_PLATFORMS: matrixing turns the wheels results into
+      # arrays, which clamav-scan and attach-build-index consume as scalars,
+      # and multi-array matrices combine as cartesian products rather than
+      # per-platform pairs. The primary step keeps the canonical IMAGE tag;
+      # this one always appends its platform so the two artifacts never
+      # collide.
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://github.com/fabriziosta/python-builder
+          - name: revision
+            value: fromager-build-wheels-remote
+          - name: pathInRepo
+            value: tekton/tasks/python-fromager-build-wheels-remote/0.1/python-fromager-build-wheels-remote.yaml
+      runAfter:
+        - source-to-sdist
+      params:
+        - name: PLATFORM
+          value: $(params.WHEELS_BUILD_PLATFORMS[1])
+        - name: IMAGE_APPEND_PLATFORM
+          # Always true: without the platform suffix this remote artifact
+          # would race the primary wheels build for the same IMAGE tag.
+          value: "true"
+        - name: PYTHON_BUILDER_IMAGE
+          value: $(params.PYTHON_BUILDER_IMAGE)
+        - name: ociStorage
+          value: $(params.ociStorage)
+        - name: ociArtifactExpiresAfter
+          value: $(params.ociArtifactExpiresAfter)
+        - name: SDISTS_ARTIFACT
+          value: $(tasks.source-to-sdist.results.SDISTS_ARTIFACT)
+        - name: PACKAGE
+          value: $(params.PACKAGE)
+        - name: VERSION
+          value: $(params.VERSION)
+        - name: COMPUTED_VERSION
+          value: $(tasks.source-to-sdist.results.COMPUTED_VERSION)
+        - name: BUILD_TYPE
+          value: $(params.BUILD_TYPE)
+        - name: IMAGE
+          value: $(params.IMAGE)
+        - name: IMAGE_EXPIRES_AFTER
+          value: $(params.IMAGE_EXPIRES_AFTER)
+        - name: WHEEL_SERVER_URL
+          value: $(params.WHEEL_SERVER_URL)
+        - name: caTrustConfigMapName
+          value: $(params.caTrustConfigMapName)
+        - name: caTrustConfigMapKey
+          value: $(params.caTrustConfigMapKey)
+
+    # ── Step 3c: Merge the per-platform wheels into a multi-arch index ──
+    - name: build-wheels-index
+      # Catalog-canonical multi-platform ending: like the consumers of
+      # docker-build-multi-platform-oci-ta (see the AAP pipelines), the
+      # per-platform artifacts merge into ONE multi-arch index on the
+      # canonical IMAGE tag, and every downstream consumer (clamav scan,
+      # build-index attachment, pipeline results, release) consumes the
+      # index scalars — no downstream contract changes shape.
+      taskRef:
+        resolver: bundles
+        params:
+          - name: name
+            value: build-image-index
+          - name: bundle
+            value: quay.io/konflux-ci/tekton-catalog/task-build-image-index:0.4.1@sha256:467656288ee333fe7ebbcc89bc533c93efaa335cb0d3d400f47cb2423cbfdfa8
+          - name: kind
+            value: task
+      runAfter:
+        - fromager-build-wheels
+        - fromager-build-wheels-secondary
+      params:
+        - name: IMAGE
+          value: $(params.IMAGE)
+        - name: ALWAYS_BUILD_INDEX
+          value: "true"
+        - name: IMAGES
+          value:
+            - $(tasks.fromager-build-wheels.results.IMAGE_REF)
+            - $(tasks.fromager-build-wheels-secondary.results.IMAGE_REF)
+        - name: IMAGE_PLATFORM_MAP
+          # Wheels artifacts are ORAS-published OCI images with an empty
+          # config, so buildah cannot infer a platform per child manifest.
+          # The map pins each index entry's os/arch explicitly — keep it in
+          # sync with WHEELS_BUILD_PLATFORMS.
+          value:
+            - $(tasks.fromager-build-wheels.results.IMAGE_REF)=linux/amd64
+            - $(tasks.fromager-build-wheels-secondary.results.IMAGE_REF)=linux/arm64
+        - name: BUILDAH_FORMAT
+          value: oci
+        - name: caTrustConfigMapName
+          value: $(params.caTrustConfigMapName)
+        - name: caTrustConfigMapKey
+          value: $(params.caTrustConfigMapKey)
+
+    # ── Step 4: ClamAV scan (multi-arch index; scans every platform child) ─
+    - name: clamav-scan
+      taskRef:
+        resolver: bundles
+        params:
+          - name: name
+            value: clamav-scan
+          - name: bundle
+            value: quay.io/konflux-ci/tekton-catalog/task-clamav-scan:0.3.4@sha256:3203cd3bde82d9e4d1beb5f1366942346800cff89e392c920733eb0ea78d731b
+          - name: kind
+            value: task
+      params:
+        - name: image-digest
+          value: $(tasks.build-wheels-index.results.IMAGE_DIGEST)
+        - name: image-url
+          value: $(tasks.build-wheels-index.results.IMAGE_URL)
+      runAfter:
+        - build-wheels-index
+
+    # ── Step 5: Attach the fath-cuan build index to the wheels image ─────────
+    - name: attach-build-index
+      # Scratch is a reversioning check that never releases, so it needs no
+      # vuln build-index; skip the task (and its release-side BUILD_INDEX_*
+      # results) for Scratch. Backport/Novel/Validated are unaffected.
+      when:
+        - input: "$(params.BUILD_TYPE)"
+          operator: notin
+          values: ["Scratch"]
+      taskRef:
+        resolver: bundles
+        params:
+          - name: bundle
+            value: quay.io/light-factory/tekton-catalog/task-attach-build-index:0.2@sha256:b0cea6fb79a6e4375efb8b3c4980fd2f0157b0fb7ba0ac21d1a7b68d94d6b501
+          - name: name
+            value: attach-build-index
+          - name: kind
+            value: task
+      runAfter:
+        - build-wheels-index
+      params:
+        - name: FATH_CUAN_IMAGE
+          value: $(params.FATH_CUAN_IMAGE)
+        - name: SOURCE_ARTIFACT
+          value: $(tasks.clone-lightwell-builds.results.SOURCE_ARTIFACT)
+        - name: MANIFEST_ARTIFACT
+          value: $(tasks.fromager-build-wheels.results.MANIFEST_ARTIFACT)
+        # Attach to the multi-arch index digest — the released object — so
+        # BUILD_INDEX_ATTACHED_REF matches the pipeline's IMAGE_DIGEST. The
+        # build-index manifest still describes the primary platform's build
+        # until fath-cuan gains multi-platform manifest handling.
+        - name: IMAGE_REF
+          value: $(tasks.build-wheels-index.results.IMAGE_REF)
+        - name: PACKAGE
+          value: $(params.PACKAGE)
+        - name: VERSION
+          value: $(params.VERSION)
+        - name: BUILD_TYPE
+          value: $(params.BUILD_TYPE)
+        - name: COMPUTED_VERSION
+          value: $(tasks.source-to-sdist.results.COMPUTED_VERSION)
+        - name: caTrustConfigMapName
+          value: $(params.caTrustConfigMapName)
+        - name: caTrustConfigMapKey
+          value: $(params.caTrustConfigMapKey)
