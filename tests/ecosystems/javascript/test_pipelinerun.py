@@ -84,6 +84,27 @@ def _manifest(**overrides):
     return build_pipelinerun_manifest(**kwargs)
 
 
+class TestKueueEventTypeLabel:
+    def test_stamps_push_event_type_by_default(self, monkeypatch):
+        """JS PipelineRuns carry a push event-type so the shared tekton-kueue webhook
+        classifies them as post-merge builds instead of konflux-default."""
+        monkeypatch.delenv("LIGHTWELL_JS_KUEUE_EVENT_TYPE", raising=False)
+        labels = _manifest()["metadata"]["labels"]
+        assert labels["pipelinesascode.tekton.dev/event-type"] == "push"
+
+    def test_env_var_can_override_event_type(self, monkeypatch):
+        """The stamped event type is overridable for testing/rollout."""
+        monkeypatch.setenv("LIGHTWELL_JS_KUEUE_EVENT_TYPE", "pull_request")
+        labels = _manifest()["metadata"]["labels"]
+        assert labels["pipelinesascode.tekton.dev/event-type"] == "pull_request"
+
+    def test_env_var_can_disable_stamping(self, monkeypatch):
+        """Empty LIGHTWELL_JS_KUEUE_EVENT_TYPE leaves the label off entirely."""
+        monkeypatch.setenv("LIGHTWELL_JS_KUEUE_EVENT_TYPE", "")
+        labels = _manifest()["metadata"]["labels"]
+        assert "pipelinesascode.tekton.dev/event-type" not in labels
+
+
 class TestBuildManifest:
     def test_kind_and_generate_name(self):
         """Manifest is a PipelineRun with the javascript generateName prefix."""

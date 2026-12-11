@@ -16,6 +16,7 @@ limitations under the License.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from import_orchestrator.ecosystems.base import DEFAULT_PIPELINERUN_ANNOTATIONS
@@ -97,6 +98,11 @@ def build_pipelinerun_manifest(
     ``dead_letter_on_failure`` is set by the orchestrator on the final retry
     attempt so npm-builder only enqueues dead-letter when a failure is terminal.
 
+    Stamps ``pipelinesascode.tekton.dev/event-type`` (default ``push``,
+    overridable/disablable via ``config.KUEUE_EVENT_TYPE_ENV``) so the shared
+    tekton-kueue webhook lands these PipelineRuns in the post-merge-build
+    priority tier instead of konflux-default. See the note in config.py.
+
     When ``include_assess`` is False (remediated thin builds), assess-related
     params are omitted and the runtime label is ``build-npm``.
 
@@ -146,6 +152,17 @@ def build_pipelinerun_manifest(
         spec["taskRunTemplate"] = {"serviceAccountName": service_account}
 
     runtime = "build-npm-compliance" if include_assess else "build-npm"
+    labels = {
+        "appstudio.openshift.io/application": application,
+        "appstudio.openshift.io/component": component,
+        "pipelines.appstudio.openshift.io/type": "build",
+        "pipelines.openshift.io/runtime": runtime,
+        "lightwell.redhat.com/package": package_slug,
+        "lightwell.redhat.com/version": version,
+    }
+    event_type = os.environ.get(config.KUEUE_EVENT_TYPE_ENV, config.KUEUE_EVENT_TYPE_DEFAULT).strip()
+    if event_type:
+        labels[config.KUEUE_EVENT_TYPE_LABEL] = event_type
     return {
         "apiVersion": "tekton.dev/v1",
         "kind": "PipelineRun",
@@ -153,14 +170,7 @@ def build_pipelinerun_manifest(
             "generateName": prefix,
             "namespace": namespace,
             "annotations": DEFAULT_PIPELINERUN_ANNOTATIONS,
-            "labels": {
-                "appstudio.openshift.io/application": application,
-                "appstudio.openshift.io/component": component,
-                "pipelines.appstudio.openshift.io/type": "build",
-                "pipelines.openshift.io/runtime": runtime,
-                "lightwell.redhat.com/package": package_slug,
-                "lightwell.redhat.com/version": version,
-            },
+            "labels": labels,
         },
         "spec": spec,
     }

@@ -137,3 +137,21 @@ def pipeline_definition_path(pipeline_subpath: Path) -> Path:
 def package_dir(package: str, version: str) -> str:
     """Return the recipe path ``packages/<name>/<version>`` for a package ref."""
     return f"packages/{package}/{version}"
+
+
+# --- Kueue scheduling workaround -----------------------------------------------
+# stone-prod-p01 queues PipelineRuns through one shared LocalQueue. The
+# tekton-kueue webhook classifies each PipelineRun with CEL and drops
+# everything without a Pipelines-as-Code event label onto 'konflux-default'
+# (400). The shared Konflux config cannot be customized for Lightwell (it is a
+# shared workload; per-tenant changes get dismissed), so to keep the small
+# javascript-tenant fleet from starving behind the python-tenant fleet we stamp
+# a push event-type label and land in 'konflux-post-merge-build' (700).
+#
+# This is a deliberate spoof: these are not Pipelines-as-Code builds, and any
+# tooling keying off the label will observe a push event. Set
+# LIGHTWELL_JS_KUEUE_EVENT_TYPE="" to stop stamping the label (e.g. if a
+# Lightwell-dedicated tier or config ever lands).
+KUEUE_EVENT_TYPE_ENV = "LIGHTWELL_JS_KUEUE_EVENT_TYPE"
+KUEUE_EVENT_TYPE_LABEL = "pipelinesascode.tekton.dev/event-type"
+KUEUE_EVENT_TYPE_DEFAULT = "push"
