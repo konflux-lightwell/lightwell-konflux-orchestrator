@@ -65,7 +65,7 @@ spec:
     - name: PYTHON_BUILDER_IMAGE
       description: Digest-pinned python-builder image containing the Lightwell task CLIs.
       type: string
-      default: quay.io/light-factory/python-builder-cli@sha256:fe21753ea1fb417245f2f89d5d2158fa61a0a75eead23c72ca5f2784f7ca4395
+      default: quay.io/light-factory/python-builder-cli@sha256:583456e7b8196df1b61b74e7209eff5e5cf4b9917037b23150c51c29ed34f47d
 
     - name: FATH_CUAN_IMAGE
       description: Digest-pinned fath-cuan image.
