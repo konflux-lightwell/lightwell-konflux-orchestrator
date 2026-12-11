@@ -6,13 +6,9 @@
 # use for Scratch, whose output can never release (integration test only,
 # no ReleasePlan) — reusing its service account and git-auth secret.
 #
-# The orchestrator repo's Pipelines-as-Code integration lives in
-# lightwell-catalog-tenant (its component namespace); creating this run in
-# lightwell-python-tenant relies on the target-namespace indication below,
-# annotated AND declared. If the installed PaC ignores it, the run lands in
-# lightwell-catalog-tenant and fails fast on the missing
-# lightwell-builds-git-auth secret — that failure is the signal that the
-# cross-namespace mechanism needs the Repository-CR route instead.
+# Mechanism note: kept pipelines.appstudio type: test (a type: build variant
+# produced no run and no check-run); PaC creates the run per the declared
+# metadata.namespace, so this pins lightwell-python-tenant directly.
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -29,7 +25,7 @@ metadata:
     appstudio.openshift.io/component: python-scratch-build
     pipelines.appstudio.openshift.io/type: test
   name: python-build-multi-arch-test-on-pull-request
-  namespace: lightwell-catalog-tenant
+  namespace: lightwell-python-tenant
 spec:
   pipelineRef:
     resolver: git
