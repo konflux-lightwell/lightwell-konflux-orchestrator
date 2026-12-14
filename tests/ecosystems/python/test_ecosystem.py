@@ -308,11 +308,24 @@ def test_explicit_wheel_server_overrides_stage_default(monkeypatch, tmp_path, ur
     assert _wheel_server("VALIDATED-STAGE", wheel_server_url=url) == url
 
 
-def test_every_stage_target_on_every_cluster_uses_stage_wheel_cache():
-    for cluster in config.CLUSTERS.values():
-        for name, target in cluster.targets.items():
-            expected = config.STAGE_WHEEL_SERVER_URL if name.endswith("-STAGE") else None
-            assert target.wheel_server_url == expected, f"{name} on {cluster.namespace}"
+@pytest.mark.parametrize("cluster", sorted(config.CLUSTERS))
+def test_only_validated_stage_targets_use_the_stage_cache_and_secret(cluster):
+    # Remediated/novel builds do not rebuild their dependencies, so they keep the production cache
+    # even when they land in a stage stream (REMEDIATED-STAGE, NOVEL-STAGE).
+    for name, target in config.CLUSTERS[cluster].targets.items():
+        staged = name.endswith("-STAGE") and target.build_type == "Validated"
+        assert target.wheel_server_url == (config.STAGE_WHEEL_SERVER_URL if staged else None), name
+        assert target.pulp_secret_name == (config.STAGE_PULP_SECRET_NAME if staged else None), name
+
+
+def test_the_only_stage_cache_targets_are_validated_stage():
+    staged = {
+        (cluster, name)
+        for cluster, targets in config.CLUSTERS.items()
+        for name, target in targets.targets.items()
+        if target.wheel_server_url
+    }
+    assert staged == {("stone-prod-p01", "VALIDATED-STAGE"), ("kflux-lw-p01", "VALIDATED-STAGE")}
 
 
 def _params(target):

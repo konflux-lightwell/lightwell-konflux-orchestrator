@@ -35,14 +35,25 @@ class PythonTarget(Target):
     pulp_secret_name: str | None = None
 
 
-def _stage_wheel_server(name: str) -> str | None:
-    """Stage targets use the stage wheel cache; others keep the production default."""
-    return STAGE_WHEEL_SERVER_URL if name.endswith("-STAGE") else None
+def _uses_stage_cache(name: str, build_type: str) -> bool:
+    """Only Validated -STAGE targets resolve cached wheels from the stage Pulp domain.
+
+    Validated builds publish their whole dependency closure to stage, so a wheel cached from
+    production can collide there (LWLP-7393). Remediated and novel builds publish only the
+    remediated package; their other dependencies are not rebuilt and must keep coming from the
+    production cache, whatever release stream the build lands in.
+    """
+    return name.endswith("-STAGE") and build_type == "Validated"
 
 
-def _stage_pulp_secret(name: str) -> str | None:
-    """Stage targets read the cache with the stage credential; others keep the pipeline default."""
-    return STAGE_PULP_SECRET_NAME if name.endswith("-STAGE") else None
+def _stage_wheel_server(name: str, build_type: str) -> str | None:
+    """Stage validated targets use the stage wheel cache; others keep the production default."""
+    return STAGE_WHEEL_SERVER_URL if _uses_stage_cache(name, build_type) else None
+
+
+def _stage_pulp_secret(name: str, build_type: str) -> str | None:
+    """Stage validated targets read the cache with the stage credential; others keep the default."""
+    return STAGE_PULP_SECRET_NAME if _uses_stage_cache(name, build_type) else None
 
 
 def _lw_build_targets(build_type: str, *names: str) -> dict[str, PythonTarget]:
@@ -51,8 +62,8 @@ def _lw_build_targets(build_type: str, *names: str) -> dict[str, PythonTarget]:
         name: replace(
             target,
             build_type=build_type,
-            wheel_server_url=_stage_wheel_server(name),
-            pulp_secret_name=_stage_pulp_secret(name),
+            wheel_server_url=_stage_wheel_server(name, build_type),
+            pulp_secret_name=_stage_pulp_secret(name, build_type),
         )
         for name, target in targets.items()
     }
@@ -64,7 +75,7 @@ WHEEL_SERVER_URL = os.environ.get(
     "https://packages.redhat.com/lightwell/python/validated/simple/",
 )
 
-# Wheel cache used by the -STAGE targets. Stage builds publish to the lightwell-stage Pulp domain, so
+# Wheel cache used by the Validated -STAGE targets. Stage builds publish to the lightwell-stage Pulp domain, so
 # they must resolve cached wheels from there: a wheel cached from production can carry different bytes
 # under a filename that already exists in stage (LWLP-7393). Points at the stage landing repository
 # because that is where stage releases publish, so cached bytes match what is already staged.
