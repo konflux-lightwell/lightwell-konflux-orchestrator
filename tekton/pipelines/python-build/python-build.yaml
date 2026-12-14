@@ -118,6 +118,13 @@ spec:
       type: string
       default: ""
 
+    - name: PULP_SECRET_NAME
+      description: >-
+        Name of the Secret with Pulp read credentials (username/password) used to read the
+        wheel cache. Stage runs pass the stage read secret; the default is the production one.
+      type: string
+      default: lightwell-pulp-read-secret
+
     - name: caTrustConfigMapName
       description: The name of the ConfigMap to read CA bundle data from.
       type: string
@@ -275,6 +282,8 @@ spec:
           value: $(params.IMAGE_EXPIRES_AFTER)
         - name: WHEEL_SERVER_URL
           value: $(params.WHEEL_SERVER_URL)
+        - name: PULP_SECRET_NAME
+          value: $(params.PULP_SECRET_NAME)
         - name: caTrustConfigMapName
           value: $(params.caTrustConfigMapName)
         - name: caTrustConfigMapKey

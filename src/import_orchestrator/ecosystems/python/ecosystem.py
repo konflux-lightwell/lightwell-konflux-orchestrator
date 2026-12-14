@@ -42,6 +42,10 @@ class PythonEcosystem(TargetedEcosystem[config.PythonTarget]):
         build_type = getattr(args, "build_type", None) or cfg.build_type
         pipeline_path = config.pipeline_definition_path()
         pipeline_spec = load_pipeline(pipeline_path)
+        # An explicit --wheel-server-url (including an empty one) wins over the target's cache.
+        wheel_server_url = getattr(args, "wheel_server_url", None)
+        if wheel_server_url is None:
+            wheel_server_url = cfg.wheel_server_url
         manifest = build_pipelinerun_manifest(
             package=package,
             version=version,
@@ -57,7 +61,8 @@ class PythonEcosystem(TargetedEcosystem[config.PythonTarget]):
             git_auth_secret=config.GIT_AUTH_SECRET,
             builds_tag=builds_tag,
             build_type=build_type,
-            wheel_server_url=getattr(args, "wheel_server_url", None),
+            wheel_server_url=wheel_server_url,
+            pulp_secret_name=cfg.pulp_secret_name,
             python_builder_image=getattr(args, "python_builder_image", None),
         )
         return apply_pipeline_overrides(manifest, pipeline_path)

@@ -59,6 +59,7 @@ def build_pipelinerun_manifest(
     builds_tag: str | None = None,
     build_type: str = "Backport",
     wheel_server_url: str | None = None,
+    pulp_secret_name: str | None = None,
     repo_url: str | None = None,
     python_builder_image: str | None = None,
 ) -> dict[str, Any]:
@@ -85,6 +86,9 @@ def build_pipelinerun_manifest(
 
     ``wheel_server_url`` overrides the configured wheel server for every build
     type. None uses the configured default; an empty URL disables the server.
+
+    ``pulp_secret_name`` names the Secret used to read the wheel cache. When None, omit the
+    PipelineRun parameter so the pipeline default (the production read secret) applies.
 
     ``python_builder_image`` overrides PYTHON_BUILDER_IMAGE only when supplied.
     When None, omit the PipelineRun parameter so the pipeline default applies.
@@ -117,6 +121,8 @@ def build_pipelinerun_manifest(
             {"name": "git-auth", "secret": {"secretName": git_auth_secret}},
         ],
     }
+    if pulp_secret_name is not None:
+        spec["params"].append({"name": "PULP_SECRET_NAME", "value": pulp_secret_name})
     if python_builder_image is not None:
         spec["params"].append({"name": "PYTHON_BUILDER_IMAGE", "value": python_builder_image})
     if service_account:

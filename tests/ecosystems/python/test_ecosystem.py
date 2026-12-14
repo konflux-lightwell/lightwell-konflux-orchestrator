@@ -281,3 +281,67 @@ def test_cli_builder_image_preserves_pipeline_default_unless_overridden(monkeypa
         assert "PYTHON_BUILDER_IMAGE" not in params
     else:
         assert params["PYTHON_BUILDER_IMAGE"] == image
+
+
+def _wheel_server(target, **namespace):
+    manifest = PythonEcosystem().build_pipelinerun("foolib==0.4.0", argparse.Namespace(target=target, **namespace))
+    return {p["name"]: p["value"] for p in manifest["spec"]["params"]}["WHEEL_SERVER_URL"]
+
+
+def test_stage_target_defaults_to_stage_wheel_cache(monkeypatch, tmp_path):
+    # LWLP-7393: a stage build must not resolve cached wheels from the production Pulp domain.
+    _pipeline_file(tmp_path, monkeypatch)
+    assert _wheel_server("VALIDATED-STAGE") == config.STAGE_WHEEL_SERVER_URL
+    assert "/lightwell-stage/" in config.STAGE_WHEEL_SERVER_URL
+
+
+@pytest.mark.parametrize("target", ["VALIDATED", "REMEDIATED", "NOVEL"])
+def test_production_targets_keep_production_wheel_cache(monkeypatch, tmp_path, target):
+    _pipeline_file(tmp_path, monkeypatch)
+    assert _wheel_server(target) == config.WHEEL_SERVER_URL
+    assert "/lightwell-stage/" not in config.WHEEL_SERVER_URL
+
+
+@pytest.mark.parametrize("url", ["https://custom.repo/simple/", ""])
+def test_explicit_wheel_server_overrides_stage_default(monkeypatch, tmp_path, url):
+    _pipeline_file(tmp_path, monkeypatch)
+    assert _wheel_server("VALIDATED-STAGE", wheel_server_url=url) == url
+
+
+def test_every_stage_target_on_every_cluster_uses_stage_wheel_cache():
+    for cluster in config.CLUSTERS.values():
+        for name, target in cluster.targets.items():
+            expected = config.STAGE_WHEEL_SERVER_URL if name.endswith("-STAGE") else None
+            assert target.wheel_server_url == expected, f"{name} on {cluster.namespace}"
+
+
+def _params(target):
+    manifest = PythonEcosystem().build_pipelinerun("foolib==0.4.0", argparse.Namespace(target=target))
+    return {p["name"]: p["value"] for p in manifest["spec"]["params"]}
+
+
+def test_stage_target_mounts_stage_read_secret(monkeypatch, tmp_path):
+    # The production read secret is forbidden on lightwell-stage (LWLP-7393).
+    _pipeline_file(tmp_path, monkeypatch)
+    assert _params("VALIDATED-STAGE")["PULP_SECRET_NAME"] == config.STAGE_PULP_SECRET_NAME
+    assert config.STAGE_PULP_SECRET_NAME != "lightwell-pulp-read-secret"
+
+
+@pytest.mark.parametrize("target", ["VALIDATED", "REMEDIATED", "NOVEL"])
+def test_production_targets_omit_secret_param(monkeypatch, tmp_path, target):
+    _pipeline_file(tmp_path, monkeypatch)
+    assert "PULP_SECRET_NAME" not in _params(target)
+
+
+def test_stage_url_is_the_pulp_pypi_form():
+    assert config.STAGE_WHEEL_SERVER_URL.startswith("https://packages.redhat.com/api/pypi/lightwell-stage/python/")
+    assert config.STAGE_WHEEL_SERVER_URL.endswith("/simple/")
+
+
+def test_pipeline_declares_and_forwards_pulp_secret_param():
+    from import_orchestrator.engine.pipeline_loader import load_pipeline
+
+    spec = load_pipeline(config.pipeline_definition_path())
+    assert "PULP_SECRET_NAME" in {p["name"] for p in spec["params"]}
+    wheels = next(t for t in spec["tasks"] if t["name"] == "fromager-build-wheels")
+    assert {"name": "PULP_SECRET_NAME", "value": "$(params.PULP_SECRET_NAME)"} in wheels["params"]

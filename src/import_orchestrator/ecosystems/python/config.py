@@ -29,12 +29,53 @@ PIPELINERUN_PREFIX = "python-build-"
 @dataclass(frozen=True)
 class PythonTarget(Target):
     build_type: str = "Backport"
+    # Per-target wheel cache. None falls back to WHEEL_SERVER_URL (production).
+    wheel_server_url: str | None = None
+    # Secret mounted for wheel cache reads. None keeps the pipeline default (production read secret).
+    pulp_secret_name: str | None = None
+
+
+def _stage_wheel_server(name: str) -> str | None:
+    """Stage targets use the stage wheel cache; others keep the production default."""
+    return STAGE_WHEEL_SERVER_URL if name.endswith("-STAGE") else None
+
+
+def _stage_pulp_secret(name: str) -> str | None:
+    """Stage targets read the cache with the stage credential; others keep the pipeline default."""
+    return STAGE_PULP_SECRET_NAME if name.endswith("-STAGE") else None
 
 
 def _lw_build_targets(build_type: str, *names: str) -> dict[str, PythonTarget]:
     targets = lw_targets("python", names, target_type=PythonTarget)
-    return {name: replace(target, build_type=build_type) for name, target in targets.items()}
+    return {
+        name: replace(
+            target,
+            build_type=build_type,
+            wheel_server_url=_stage_wheel_server(name),
+            pulp_secret_name=_stage_pulp_secret(name),
+        )
+        for name, target in targets.items()
+    }
 
+
+# Wheel cache server URL pointing to the Lightwell validated Python repository.
+WHEEL_SERVER_URL = os.environ.get(
+    "WHEEL_SERVER_URL",
+    "https://packages.redhat.com/lightwell/python/validated/simple/",
+)
+
+# Wheel cache used by the -STAGE targets. Stage builds publish to the lightwell-stage Pulp domain, so
+# they must resolve cached wheels from there: a wheel cached from production can carry different bytes
+# under a filename that already exists in stage (LWLP-7393). Points at the stage landing repository
+# because that is where stage releases publish, so cached bytes match what is already staged.
+STAGE_WHEEL_SERVER_URL = os.environ.get(
+    "STAGE_WHEEL_SERVER_URL",
+    "https://packages.redhat.com/api/pypi/lightwell-stage/python/validated-landing/simple/",
+)
+
+# Secret holding the read-only credential for the lightwell-stage Pulp domain (keys: username, password).
+# The production read secret is forbidden on stage, so stage builds must mount this one.
+STAGE_PULP_SECRET_NAME = os.environ.get("STAGE_PULP_SECRET_NAME", "lightwell-pulp-stage-read-secret")
 
 # Scratch exercises version rewriting without lightwell-builds lineage tags.
 SCRATCH = replace(PythonTarget.for_application("scratch-build"), build_type="Scratch", skip_release=True)
@@ -45,7 +86,12 @@ STONE_PROD_P01 = ClusterTargets(
     image_repo_base="quay.io/redhat-user-workloads/lightwell-python-tenant",
     targets={
         "VALIDATED": replace(PythonTarget.for_application("python-validated"), build_type="Validated"),
-        "VALIDATED-STAGE": replace(PythonTarget.for_application("python-validated-stage"), build_type="Validated"),
+        "VALIDATED-STAGE": replace(
+            PythonTarget.for_application("python-validated-stage"),
+            build_type="Validated",
+            wheel_server_url=STAGE_WHEEL_SERVER_URL,
+            pulp_secret_name=STAGE_PULP_SECRET_NAME,
+        ),
         "REMEDIATED": PythonTarget.for_application("remediated-build"),
         "NOVEL": replace(PythonTarget.for_application("python-novel"), build_type="Novel"),
         "SCRATCH": SCRATCH,
@@ -73,12 +119,6 @@ LIGHTWELL_BUILDS_REPO_BASE = "https://gitlab.cee.redhat.com/lightwell/lightwell-
 # Secret bound to the git-auth workspace. The clone task uses it to authenticate
 # against the lightwell-builds git repositories.
 GIT_AUTH_SECRET = "lightwell-builds-git-auth"
-
-# Wheel cache server URL pointing to the Lightwell validated Python repository.
-WHEEL_SERVER_URL = os.environ.get(
-    "WHEEL_SERVER_URL",
-    "https://packages.redhat.com/lightwell/python/validated/simple/",
-)
 
 
 def pipeline_definition_path() -> Path:
