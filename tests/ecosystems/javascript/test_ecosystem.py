@@ -226,7 +226,7 @@ def test_build_pipelinerun_remediated_stage_target(monkeypatch, tmp_path):
     assert "task-assess-npm-compliance-bundle" not in params
     assert params["tl-npm-registry-url"] == config.TL_NPM_REGISTRY_URL_PROD
     assert params["pulp-read-secret-name"] == config.DEFAULT_PULP_READ_SECRET_NAME
-    assert params["dual-registry-proxy"] == "1"
+    assert params["dual-registry-proxy"] == "0"
     assert params["priority-git-auth-secret-name"] == config.PRIORITY_GIT_AUTH_SECRET_NAME_DISABLED
     assert params["dead-letter-on-failure"] == "false"
     assert params["lightwell-build-intent"] == "release"

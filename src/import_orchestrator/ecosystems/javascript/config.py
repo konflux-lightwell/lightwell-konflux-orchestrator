@@ -134,8 +134,8 @@ DEFAULT_PRIORITY_GIT_AUTH_SECRET_NAME = "lightwell-npm-onboarding-priority-git-a
 DEFAULT_PRIORITY_GIT_AUTH_SECRET_NAME_READONLY = "lightwell-npm-onboarding-priority-git-auth-readonly"
 PRIORITY_GIT_AUTH_SECRET_NAME_DISABLED = "does-not-exist"
 
-# Prefer Lightwell validated registry via npm-builder dual-registry proxy.
-DEFAULT_DUAL_REGISTRY_PROXY = "1"
+# Dual-registry proxy for prefer-Lightwell installs (default off).
+DEFAULT_DUAL_REGISTRY_PROXY = "0"
 
 
 def pipeline_definition_path(pipeline_subpath: Path) -> Path:

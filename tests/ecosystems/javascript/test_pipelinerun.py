@@ -149,7 +149,7 @@ class TestBuildManifest:
         )
         assert params["sbom-repository-url"] == ("https://packages.redhat.com/lightwell/javascript/validated/")
         assert params["pulp-read-secret-name"] == "lightwell-pulp-read-secret"
-        assert params["dual-registry-proxy"] == "1"
+        assert params["dual-registry-proxy"] == "0"
         assert params["priority-git-auth-secret-name"] == "lightwell-npm-onboarding-priority-git-auth"
 
     def test_no_publish_version_override_by_default(self):
@@ -231,7 +231,7 @@ class TestBuildManifest:
             "https://packages.redhat.com/api/pulp-content/lightwell/javascript/validated"
         )
         assert params["pulp-read-secret-name"] == "lightwell-pulp-read-secret"
-        assert params["dual-registry-proxy"] == "1"
+        assert params["dual-registry-proxy"] == "0"
         assert params["priority-git-auth-secret-name"] == "lightwell-npm-onboarding-priority-git-auth"
         assert params["sbom-repository-url"].endswith("/javascript/validated/")
         assert manifest["metadata"]["labels"]["pipelines.openshift.io/runtime"] == "build-npm"

@@ -70,9 +70,9 @@ spec:
     - name: dual-registry-proxy
       description: >-
         When "1", build prefers TL_NPM_REGISTRY_URL via the in-image dumb
-        dual-registry proxy for npm/yarn/pnpm installs.
+        dual-registry proxy for npm/yarn/pnpm installs. Default off.
       type: string
-      default: "1"
+      default: "0"
     - name: priority-git-auth-secret-name
       description: >-
         Remediations keep dual-registry proxy but do not enqueue. Orchestrator
