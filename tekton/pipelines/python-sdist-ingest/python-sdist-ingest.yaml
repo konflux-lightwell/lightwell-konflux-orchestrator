@@ -102,7 +102,7 @@ spec:
         resolver: bundles
         params:
           - name: bundle
-            value: quay.io/light-factory/tekton-catalog/task-fetch-source:0.1@sha256:8a0ec236323ecec9f3141154284a06663dbb84061bc82176bcc51f89e9417dc3
+            value: quay.io/light-factory/tekton-catalog/task-fetch-source:0.1@sha256:64ce49ed57831885ba69708ad9b3a954565bd2d83af20c405fc17b2ae5aa9205
           - name: name
             value: fetch-source
           - name: kind
