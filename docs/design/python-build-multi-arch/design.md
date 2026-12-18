@@ -50,8 +50,8 @@ matrix:
         - $(params.WHEELS_BUILD_PLATFORMS)   # array; one taskrun per entry
 ```
 
-- `WHEELS_BUILD_PLATFORMS` (array, default `[linux/x86_64]`): the first entry is the
-  **primary platform**. `linux/x86_64` runs in-cluster on an MPC localhost;
+- `WHEELS_BUILD_PLATFORMS` (array, default `[linux/x86_64, linux-m2xlarge/arm64]`): the
+  first entry is the **primary platform**. `linux/x86_64` runs in-cluster on an MPC localhost;
   `linux-m2xlarge/arm64` runs on an MPC-provisioned remote VM (SSH/rsync of workdir +
   SA registry credentials, `podman run $(params.PYTHON_BUILDER_IMAGE)`).
 - The old dual-task design (`WHEELS_BUILD_PLATFORMS[0]` / `[1]` hardcoded) failed
@@ -66,19 +66,21 @@ an array param or goes through the non-matrixed index step.
 
 ### 2. One mode switch: `WHEELS_BUILD_INDEX`
 
-A single string param (default `"false"`) selects the mode; the platform tag suffix
+A single string param (default `"true"`) selects the mode; the platform tag suffix
 follows it by construction (`IMAGE_APPEND_PLATFORM: $(params.WHEELS_BUILD_INDEX)`), so
 the two flags cannot disagree (review fix — the former `WHEELS_APPEND_PLATFORM` is
 gone):
 
-- `"true"` — every platform publishes a **platform-suffixed** artifact;
+- `"true"` (the default) — every platform publishes a **platform-suffixed** artifact;
   `build-wheels-index` (build-image-index 0.4.1) merges them into ONE multi-arch OCI
   index on the canonical `IMAGE` tag. Required when more than one platform is listed.
-- `"false"` — the sole artifact takes the canonical tag and the index step
-  **forwards** the child's `IMAGE_DIGEST`/`IMAGE_REF`: output is digest-identical to
-  production `python-build`, except `IMAGE_URL` takes build-image-index's
+- `"false"` — single-arch mode: the sole artifact takes the canonical tag and the index
+  step **forwards** the child's `IMAGE_DIGEST`/`IMAGE_REF`: output is digest-identical
+  to production `python-build`, except `IMAGE_URL` takes build-image-index's
   repository-only form instead of `repo:tag` (nothing consumed the tag form; the delta
-  is soaked on the stage lane before any production file swap).
+  is soaked on the stage lane before any production file swap). A single-arch run is
+  an explicit opt-in (one platform + `"false"`), pinned by
+  `test_single_arch_run_reproduces_production_shape`.
 
 All downstream consumers — clamav-scan, attach-build-index, pipeline results — read
 the index step's scalars, so the release contract keeps its shape whether the run is

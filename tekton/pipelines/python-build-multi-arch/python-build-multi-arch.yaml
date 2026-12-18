@@ -37,18 +37,18 @@ spec:
 
     Multi-platform: a single matrixed wheels step fans out over
     WHEELS_BUILD_PLATFORMS (one taskrun per entry), and WHEELS_BUILD_INDEX
-    is the single mode switch — "true" publishes every platform under a
-    platform-suffixed tag and merges them into ONE multi-arch index on the
-    canonical IMAGE tag; "false" (the default) publishes the sole artifact
-    on the canonical tag directly and the index task forwards it —
-    digest-identical to python-build's output (IMAGE_DIGEST/IMAGE_REF name
-    the artifact itself), except IMAGE_URL takes build-image-index's
-    repository-only form instead of the repo:tag the wheels task emits.
-    WHEELS_BUILD_INDEX=false requires exactly one platform: with more
-    than one, the forwarding mode would report only the first child.
-    Every downstream consumer — clamav scan, build-index attachment,
-    pipeline results, release — consumes the index scalars, the same
-    layout Konflux multi-platform container pipelines use.
+    is the single mode switch — "true" (the default) publishes every
+    platform under a platform-suffixed tag and merges them into ONE
+    multi-arch index on the canonical IMAGE tag; "false" is the single-arch
+    mode: the sole artifact publishes the canonical tag directly and the
+    index task forwards it — digest-identical to python-build's output
+    (IMAGE_DIGEST/IMAGE_REF name the artifact itself), except IMAGE_URL
+    takes build-image-index's repository-only form instead of the repo:tag
+    the wheels task emits. WHEELS_BUILD_INDEX=false requires exactly one
+    platform: with more than one, the forwarding mode would report only
+    the first child. Every downstream consumer — clamav scan, build-index
+    attachment, pipeline results, release — consumes the index scalars,
+    the same layout Konflux multi-platform container pipelines use.
 
   params:
     - name: PACKAGE
@@ -93,23 +93,24 @@ spec:
       type: array
       default:
         - linux/x86_64
+        - linux-m2xlarge/arm64
 
     - name: WHEELS_BUILD_INDEX
       description: >-
         The single multi-arch mode switch; the platform suffix on the
-        wheels image tags always follows it. "true": every platform
-        publishes a platform-suffixed artifact and build-wheels-index
-        merges them into ONE multi-arch OCI index on the canonical IMAGE
-        tag — required whenever WHEELS_BUILD_PLATFORMS has more than one
-        entry. "false" (the default): the sole artifact publishes the
-        canonical tag directly and the index task forwards it — the
-        forwarded IMAGE_DIGEST/IMAGE_REF match python-build's output;
-        IMAGE_URL takes build-image-index's repository-only form instead
-        of the repo:tag the wheels task emits. Valid only with exactly
-        one platform: with more, the forwarding mode would report only
-        the first child.
+        wheels image tags always follows it. "true" (the default): every
+        platform publishes a platform-suffixed artifact and
+        build-wheels-index merges them into ONE multi-arch OCI index on
+        the canonical IMAGE tag — required whenever WHEELS_BUILD_PLATFORMS
+        has more than one entry. "false" is the single-arch mode: the sole
+        artifact publishes the canonical tag directly and the index task
+        forwards it — the forwarded IMAGE_DIGEST/IMAGE_REF match
+        python-build's output; IMAGE_URL takes build-image-index's
+        repository-only form instead of the repo:tag the wheels task
+        emits. Valid only with exactly one platform: with more, the
+        forwarding mode would report only the first child.
       type: string
-      default: "false"
+      default: "true"
 
     - name: PYTHON_BUILDER_IMAGE
       description: Digest-pinned python-builder image containing the Lightwell task CLIs.

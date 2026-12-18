@@ -120,18 +120,35 @@ def test_index_merges_all_platform_artifacts():
     assert "IMAGE_PLATFORM_MAP" not in inputs
 
 
-def test_defaults_reproduce_production_single_arch():
+def test_defaults_are_multi_arch():
     spec = _pipeline_spec(MULTIARCH_PIPELINE)
     defaults = {param["name"]: param.get("default") for param in spec["params"]}
-    # Safe-by-default single-arch: a PipelineRun setting no platform params
-    # forwards the sole artifact's digest/ref, matching the production
-    # python-build output (IMAGE_URL is build-image-index's repository-only
-    # form instead of the wheels task's repo:tag — the one shape delta).
-    # WHEELS_BUILD_INDEX is the single mode switch; the dropped
-    # WHEELS_APPEND_PLATFORM flag followed it, so the flags cannot disagree.
-    assert defaults["WHEELS_BUILD_PLATFORMS"] == ["linux/x86_64"]
-    assert defaults["WHEELS_BUILD_INDEX"] == "false"
+    # Multi-arch by default: a PipelineRun setting no platform params builds
+    # both platforms and merges them into one OCI index. WHEELS_BUILD_INDEX
+    # is the single mode switch; the dropped WHEELS_APPEND_PLATFORM flag
+    # followed it, so the flags cannot disagree.
+    assert defaults["WHEELS_BUILD_PLATFORMS"] == ["linux/x86_64", "linux-m2xlarge/arm64"]
+    assert defaults["WHEELS_BUILD_INDEX"] == "true"
     assert "WHEELS_APPEND_PLATFORM" not in defaults
+
+
+def test_single_arch_run_reproduces_production_shape():
+    spec = _pipeline_spec(MULTIARCH_PIPELINE)
+    tasks = _tasks(spec)
+    # The single-arch mode is an explicit opt-in — a PipelineRun passing
+    # WHEELS_BUILD_PLATFORMS: [linux/x86_64] and WHEELS_BUILD_INDEX: "false" —
+    # and still reproduces the production python-build shape: the matrix fans
+    # the one entry out to a single wheels taskrun, the platform suffix and
+    # the index build both follow the same switch (so the sole artifact takes
+    # the canonical tag with no suffix and the index step forwards it), and
+    # every downstream consumer keeps reading the index step's scalars.
+    wheels = tasks["fromager-build-wheels"]
+    assert wheels["matrix"] == {"params": [{"name": "PLATFORM", "value": ["$(params.WHEELS_BUILD_PLATFORMS)"]}]}
+    assert _inputs(wheels)["IMAGE_APPEND_PLATFORM"] == "$(params.WHEELS_BUILD_INDEX)"
+    assert _inputs(tasks["build-wheels-index"])["ALWAYS_BUILD_INDEX"] == "$(params.WHEELS_BUILD_INDEX)"
+    results = {result["name"]: result["value"] for result in spec["results"]}
+    for result_name in ("IMAGE_URL", "IMAGE_DIGEST", "IMAGE_REF"):
+        assert results[result_name] == f"$(tasks.build-wheels-index.results.{result_name})"
 
 
 def test_attach_build_index_consumes_the_aggregate_manifest():
