@@ -70,7 +70,7 @@ spec:
     - name: FATH_CUAN_IMAGE
       description: Digest-pinned fath-cuan image.
       type: string
-      default: quay.io/light-factory/fath-cuan:latest@sha256:439c6178225f5435f53e8db8a73c86ef37806ef28b35a8baa604e63956581b28
+      default: quay.io/light-factory/fath-cuan:latest@sha256:100288e74b6c5746f975adc17cf762f1c49852b0978223b27fa8164186dfe5db
 
     - name: LIGHTWELL_BUILDS_REPO_URL
       description: >-
