@@ -92,8 +92,7 @@ spec:
         images ship for them.
       type: array
       default:
-        - linux-m2xlarge/amd64
-        - linux-m2xlarge/arm64
+        - linux/x86_64
 
     - name: WHEELS_BUILD_INDEX
       description: >-
@@ -110,7 +109,7 @@ spec:
         one platform: with more, the forwarding mode would report only
         the first child.
       type: string
-      default: "true"
+      default: "false"
 
     - name: PYTHON_BUILDER_IMAGE
       description: Digest-pinned python-builder image containing the Lightwell task CLIs.

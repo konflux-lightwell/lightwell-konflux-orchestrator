@@ -112,9 +112,11 @@ def test_index_merges_all_platform_artifacts():
     assert inputs["ALWAYS_BUILD_INDEX"] == "$(params.WHEELS_BUILD_INDEX)"
     assert inputs["IMAGES"] == ["$(tasks.fromager-build-wheels.results.IMAGE_REF[*])"]
     assert task["runAfter"] == ["fromager-build-wheels"]
-    # Children self-describe os/arch through the stamped OCI config
-    # (python-builder #185) — a static platform map cannot survive the
-    # matrix and must not come back.
+    # No static platform map: indexed references fail admission for shorter
+    # arrays, so a map cannot survive the matrix. Index children carry empty
+    # platform entries while the config stamping is reverted
+    # (python-builder#204); self-description returns with python-builder#203
+    # — still without a map.
     assert "IMAGE_PLATFORM_MAP" not in inputs
 
 
