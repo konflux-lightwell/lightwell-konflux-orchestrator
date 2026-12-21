@@ -268,13 +268,6 @@ def test_parser_uses_cluster_from_explicit_argv():
     assert parser.parse_args(["java", "orchestrate"]).ecosystem.namespace == "lightwell-poc-tenant"
 
 
-def test_lw_rejects_javascript_before_dispatch(monkeypatch, capsys):
-    monkeypatch.setattr("sys.argv", ["prog", "--cluster", "kflux-lw-p01", "javascript", "orchestrate"])
-    with pytest.raises(SystemExit):
-        main()
-    assert "invalid choice: 'javascript'" in capsys.readouterr().err
-
-
 @pytest.mark.parametrize(
     ("target", "override", "expected"),
     [

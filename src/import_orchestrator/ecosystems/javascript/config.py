@@ -59,6 +59,12 @@ _validated_stage = JavaScriptTarget(
     tl_npm_registry_url=TL_NPM_REGISTRY_URL_STAGE,
     sbom_repository_url=SBOM_REPOSITORY_URL_VALIDATED_STAGE,
 )
+_validated = JavaScriptTarget(
+    application="javascript-validated",
+    component="javascript-validated-build",
+    service_account="build-pipeline-javascript-validated-build",
+)
+
 STONE_PROD_P01 = ClusterTargets(
     namespace="lightwell-javascript-tenant",
     default_target="VALIDATED",
@@ -66,11 +72,7 @@ STONE_PROD_P01 = ClusterTargets(
     targets={
         "SCRATCH": replace(_validated_stage, skip_release=True, allow_publish_version_suffix=True),
         "VALIDATED_STAGE": _validated_stage,
-        "VALIDATED": JavaScriptTarget(
-            application="javascript-validated",
-            component="javascript-validated-build",
-            service_account="build-pipeline-javascript-validated-build",
-        ),
+        "VALIDATED": _validated,
         # Proof builds use the remediated stage pipeline without releasing or changing the publish version.
         "REMEDIATED_SCRATCH": JavaScriptTarget(
             application="javascript-remediated-stage",
@@ -93,7 +95,17 @@ STONE_PROD_P01 = ClusterTargets(
         ),
     },
 )
-CLUSTERS = {"stone-prod-p01": STONE_PROD_P01}
+KFLUX_LW_P01 = ClusterTargets(
+    namespace="lightwell-javascript-tenant",
+    default_target="VALIDATED_STAGE",
+    image_repo_base="quay.io/redhat-user-workloads/lightwell-javascript-tenant",
+    targets={
+        "SCRATCH": replace(_validated_stage, skip_release=True, allow_publish_version_suffix=True),
+        "VALIDATED_STAGE": _validated_stage,
+        "VALIDATED": _validated,
+    },
+)
+CLUSTERS = {"stone-prod-p01": STONE_PROD_P01, "kflux-lw-p01": KFLUX_LW_P01}
 
 # Recipe monorepo under Lightwell build-configs (calunga-javascript).
 DEFAULT_SOURCE_GIT_URL = "https://gitlab.cee.redhat.com/lightwell/lightwell-builds/build-configs/calunga-javascript"
